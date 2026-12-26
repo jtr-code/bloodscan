@@ -1,4 +1,5 @@
 import { Check, CheckCircle2, ChevronLeft, ChevronRight, Copy } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import type { BrokenLink, DebtItem, ScanReport } from '../types';
 
@@ -35,7 +36,15 @@ function LocationButton({ file, line }: { file: string; line: number }) {
     >
       <span className="loc-text">{loc}</span>
       {copied ? (
-        <Check size={13} strokeWidth={2} aria-hidden="true" />
+        <motion.span
+          key="copied"
+          className="inline-icon"
+          initial={{ scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: 'spring', bounce: 0.25, duration: 0.24 }}
+        >
+          <Check size={13} strokeWidth={2} color="var(--ok)" aria-hidden="true" />
+        </motion.span>
       ) : (
         <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
       )}
@@ -263,11 +272,12 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
                   <td className="nums">{ext.lines.toLocaleString()}</td>
                   <td>
                     <div className="bar-track" aria-hidden="true">
-                      <div
+                      <motion.div
                         className="bar-fill"
-                        style={{
-                          transform: `scaleX(${Math.max(0.04, ext.lines / maxExtLines)})`,
-                        }}
+                        style={{ transformOrigin: 'left' }}
+                        initial={{ scaleX: 0 }}
+                        animate={{ scaleX: Math.max(0.04, ext.lines / maxExtLines) }}
+                        transition={{ type: 'spring', bounce: 0, duration: 0.42 }}
                       />
                     </div>
                   </td>

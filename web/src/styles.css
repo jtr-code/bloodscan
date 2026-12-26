@@ -362,10 +362,60 @@ input {
 }
 
 .panel {
+  position: relative;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: 14px;
   overflow: hidden;
+}
+
+.panel-progress {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 2.5px;
+  z-index: 3;
+  overflow: hidden;
+  background: var(--blood-tint);
+}
+
+.panel-progress::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inline-size: 38%;
+  background: var(--blood);
+  border-radius: 999px;
+  animation: progress-sweep 1.05s var(--ease-in-out) infinite;
+}
+
+@keyframes progress-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+.spin-icon {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.inline-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-layer {
+  position: relative;
+  z-index: 1;
 }
 
 .panel-toolbar {
@@ -408,15 +458,25 @@ input {
 }
 
 .tab-btn[aria-selected="true"] {
-  background: var(--bg-surface);
   color: var(--ink-primary);
 }
 
-.tab-btn[aria-selected="true"]::after {
-  content: "";
+.tab-pill-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: var(--bg-surface);
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.06);
+  z-index: 0;
+}
+
+.tab-indicator {
   position: absolute;
   inset: auto 10px 0;
-  border-block-end: 2.5px solid var(--blood);
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--blood);
+  z-index: 2;
 }
 
 .mode-switch {
@@ -429,6 +489,7 @@ input {
 }
 
 .mode-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -442,14 +503,20 @@ input {
   cursor: pointer;
   transition:
     transform 120ms var(--ease-out),
-    background-color 140ms ease,
     color 140ms ease;
 }
 
 .mode-btn.mode-active {
-  background: var(--bg-surface);
   color: var(--ink-primary);
-  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.08);
+}
+
+.mode-pill-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: var(--bg-surface);
+  box-shadow: 0 1px 3px rgba(20, 20, 19, 0.09);
+  z-index: 0;
 }
 
 .tab-count {
@@ -499,6 +566,7 @@ input {
 }
 
 .kind-pill {
+  position: relative;
   border: 1px solid var(--border-hairline);
   background: var(--bg-paper);
   border-radius: 999px;
@@ -508,15 +576,22 @@ input {
   cursor: pointer;
   transition:
     transform 120ms var(--ease-out),
-    background-color 140ms ease,
     border-color 140ms ease,
     color 140ms ease;
 }
 
 .kind-pill.active {
-  background: var(--ink-primary);
   border-color: var(--ink-primary);
+  background: transparent;
   color: #ffffff;
+}
+
+.kind-pill-bg {
+  position: absolute;
+  inset: -1px;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  z-index: 0;
 }
 
 .table-scroll {
@@ -714,25 +789,15 @@ dialog.modal-dialog {
   margin: auto;
   overflow: visible;
   opacity: 0;
-  transform: scale(0.96) translateY(6px);
+  transform: scale(0.93) translateY(12px);
   transition:
-    opacity 220ms var(--ease-out),
-    transform 220ms var(--ease-out),
-    display 220ms,
-    overlay 220ms;
-  transition-behavior: allow-discrete;
+    opacity 260ms var(--ease-out),
+    transform 260ms var(--ease-out);
 }
 
-dialog.modal-dialog[open]:not([data-closing]) {
+dialog.modal-dialog[data-open="true"]:not([data-closing]) {
   opacity: 1;
   transform: scale(1) translateY(0);
-}
-
-@starting-style {
-  dialog.modal-dialog[open]:not([data-closing]) {
-    opacity: 0;
-    transform: scale(0.96) translateY(6px);
-  }
 }
 
 dialog.modal-dialog:modal {
@@ -741,24 +806,16 @@ dialog.modal-dialog:modal {
 
 dialog.modal-dialog::backdrop {
   background: rgba(20, 20, 19, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   overflow: hidden;
   overscroll-behavior: contain;
   opacity: 0;
-  transition:
-    opacity 220ms var(--ease-out),
-    display 220ms,
-    overlay 220ms;
-  transition-behavior: allow-discrete;
+  transition: opacity 240ms var(--ease-out);
 }
 
-dialog.modal-dialog[open]:not([data-closing])::backdrop {
+dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   opacity: 1;
-}
-
-@starting-style {
-  dialog.modal-dialog[open]:not([data-closing])::backdrop {
-    opacity: 0;
-  }
 }
 
 .modal-card {
@@ -1039,7 +1096,9 @@ dialog.modal-dialog[open]:not([data-closing])::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   .engine-dot.scanning,
-  .skeleton-row {
+  .skeleton-row,
+  .spin-icon,
+  .panel-progress::after {
     animation: none;
   }
 
@@ -1055,21 +1114,20 @@ dialog.modal-dialog[open]:not([data-closing])::backdrop {
   .bar-fill,
   .alert-banner,
   dialog.modal-dialog,
-  dialog.modal-dialog[open]:not([data-closing]),
+  dialog.modal-dialog[data-open="true"]:not([data-closing]),
   dialog.modal-dialog::backdrop,
-  dialog.modal-dialog[open]:not([data-closing])::backdrop {
+  dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
     transition-duration: 120ms;
   }
 
   .alert-banner,
   dialog.modal-dialog,
-  dialog.modal-dialog[open]:not([data-closing]) {
+  dialog.modal-dialog[data-open="true"]:not([data-closing]) {
     transform: none;
   }
 
   @starting-style {
-    .alert-banner,
-    dialog.modal-dialog[open]:not([data-closing]) {
+    .alert-banner {
       opacity: 0;
       transform: none;
     }

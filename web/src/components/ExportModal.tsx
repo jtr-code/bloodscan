@@ -23,27 +23,10 @@ function triggerDownload(filename: string, content: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
-let topLayerExitSupported: boolean | null = null;
-
-function supportsTopLayerExit(): boolean {
-  if (topLayerExitSupported !== null) return topLayerExitSupported;
-  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function') {
-    topLayerExitSupported = false;
-    return false;
-  }
-  topLayerExitSupported =
-    CSS.supports('overlay', 'auto') && CSS.supports('transition-behavior', 'allow-discrete');
-  return topLayerExitSupported;
-}
-
 async function closeTopLayer(dialog: HTMLDialogElement) {
-  if (!dialog.open) return;
-  if (supportsTopLayerExit()) {
-    dialog.close();
-    return;
-  }
-  if (dialog.hasAttribute('data-closing')) return;
-  dialog.setAttribute('data-closing', '');
+  if (!dialog.open || dialog.hasAttribute('data-closing')) return;
+  dialog.removeAttribute('data-open');
+  dialog.setAttribute('data-closing', 'true');
   if (typeof dialog.getAnimations === 'function') {
     const animations = dialog.getAnimations({ subtree: true });
     if (animations.length > 0) {
@@ -76,18 +59,28 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
     if (!dialog.open) {
       dialog.showModal();
     }
+    let cancelled = false;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (!cancelled && dialog.open && !dialog.hasAttribute('data-closing')) {
+          dialog.setAttribute('data-open', 'true');
+        }
+      });
+    });
 
     const onCancel = (e: Event) => {
-      if (!supportsTopLayerExit()) {
-        e.preventDefault();
-        void closeTopLayer(dialog);
-      }
+      e.preventDefault();
+      void closeTopLayer(dialog);
     };
     dialog.addEventListener('cancel', onCancel);
 
     // Fallback light-dismiss for browsers without native <dialog closedby="any"> (Safari).
     if ('closedBy' in HTMLDialogElement.prototype) {
       return () => {
+        cancelled = true;
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
         dialog.removeEventListener('cancel', onCancel);
       };
     }
@@ -109,6 +102,9 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
     dialog.addEventListener('pointerdown', onDown);
     dialog.addEventListener('pointerup', onUp);
     return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
       dialog.removeEventListener('cancel', onCancel);
       dialog.removeEventListener('pointerdown', onDown);
       dialog.removeEventListener('pointerup', onUp);
