@@ -1,0 +1,137 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from './App';
+import type { ScanConfig, ScanReport } from './types';
+
+const mockConfig: ScanConfig = {
+  defaultRoot: '/workspace/blood-prototype',
+  allowRoot: '/workspace',
+  presets: [
+    { label: 'blood-prototype', path: '/workspace/blood-prototype' },
+    { label: 'engine', path: '/workspace/blood-prototype/engine' },
+  ],
+};
+
+const mockReport: ScanReport = {
+  root: '/workspace/blood-prototype',
+  duration_ms: 2,
+  total_files: 12,
+  total_lines: 640,
+  total_bytes: 21480,
+  skipped_files: 1,
+  broken_links: [
+    {
+      file: 'docs/guide.md',
+      line: 14,
+      text: 'Architecture',
+      target: './missing-arch.md',
+      resolved: '/workspace/blood-prototype/docs/missing-arch.md',
+    },
+  ],
+  debt_items: [
+    {
+      file: 'engine/scanner.blood',
+      line: 22,
+      kind: 'TODO',
+      text: '// TODO: stream huge files incrementally',
+    },
+    {
+      file: 'web/src/App.tsx',
+      line: 8,
+      kind: 'FIXME',
+      text: '// FIXME: tighten retry backoff',
+    },
+  ],
+  extensions: [
+    { ext: 'blood', files: 6, lines: 420, bytes: 14000 },
+    { ext: 'ts', files: 4, lines: 180, bytes: 6000 },
+    { ext: 'md', files: 2, lines: 40, bytes: 1480 },
+  ],
+  largest_files: [
+    { path: 'engine/scanner.blood', lines: 180, bytes: 5200, ext: 'blood' },
+    { path: 'web/src/App.tsx', lines: 120, bytes: 4100, ext: 'ts' },
+  ],
+};
+
+function installFetchMock(scanImpl?: (body: string) => Promise<Response>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.endsWith('/api/config')) {
+      return new Response(JSON.stringify(mockConfig), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.endsWith('/api/scan')) {
+      if (scanImpl) return scanImpl(String(init?.body ?? ''));
+      return new Response(JSON.stringify(mockReport), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('Not found', { status: 404 });
+  });
+}
+
+describe('App', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('loads default config, runs initial Blood scan, and renders broken links and tabs', async () => {
+    installFetchMock();
+    render(<App />);
+
+    expect(await screen.findByText('./missing-arch.md')).toBeInTheDocument();
+    expect(screen.getByText('docs/guide.md:14')).toBeInTheDocument();
+    expect(screen.getByText('2 ms')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Tech Debt/i }));
+    expect(screen.getByText(/stream huge files incrementally/i)).toBeInTheDocument();
+    expect(screen.getByText(/tighten retry backoff/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/Filter findings/i), {
+      target: { value: 'retry' },
+    });
+    expect(screen.queryByText(/stream huge files incrementally/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/tighten retry backoff/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/Filter findings/i), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('tab', { name: /Files/i }));
+    expect(screen.getByText('engine/scanner.blood')).toBeInTheDocument();
+  });
+
+  it('surfaces API validation errors clearly without crashing', async () => {
+    installFetchMock(async () =>
+      new Response(JSON.stringify({ error: 'Path is outside the allowed workspace root.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Path is outside the allowed workspace root.',
+      );
+    });
+  });
+
+  it('triggers a scan when clicking a workspace preset', async () => {
+    const fetchMock = installFetchMock();
+    render(<App />);
+
+    await screen.findByText('./missing-arch.md');
+    fireEvent.click(screen.getByRole('button', { name: 'engine' }));
+
+    await waitFor(() => {
+      const scanCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/api/scan'));
+      expect(scanCalls.length).toBeGreaterThanOrEqual(2);
+      const lastBody = JSON.parse(String(scanCalls[scanCalls.length - 1][1]?.body));
+      expect(lastBody.targetPath).toBe('/workspace/blood-prototype/engine');
+    });
+  });
+});
