@@ -87,8 +87,8 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       allowRoot: opts.allowRoot,
       presets: [
         { label: 'blood-prototype', path: opts.repoRoot },
-        { label: 'engine (Blood)', path: path.join(opts.repoRoot, 'engine') },
-        { label: 'web (React 19)', path: path.join(opts.repoRoot, 'web') },
+        { label: 'engine', path: path.join(opts.repoRoot, 'engine') },
+        { label: 'web', path: path.join(opts.repoRoot, 'web') },
         { label: 'docs', path: path.join(opts.repoRoot, 'docs') },
       ],
     });

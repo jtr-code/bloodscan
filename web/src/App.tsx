@@ -50,7 +50,7 @@ export default function App() {
       setReport(data as ScanReport);
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
-      setError('Could not reach the local BloodScan middleware.');
+      setError('Could not reach the local scan service.');
     } finally {
       if (abortRef.current === controller) {
         setLoading(false);
@@ -114,7 +114,7 @@ export default function App() {
 
         <div className="engine-badge" aria-live="polite">
           <span className={`engine-dot ${loading ? 'scanning' : ''}`} />
-          <span>{loading ? 'Scanning via Blood…' : 'Blood v0.0.23 + React 19'}</span>
+          <span>{loading ? 'Scanning…' : report ? 'Ready' : 'Idle'}</span>
         </div>
       </header>
 
@@ -247,7 +247,7 @@ export default function App() {
           ) : (
             <div className="empty-state">
               <p className="empty-title">{loading ? 'Scanning repository…' : 'Ready to scan'}</p>
-              <p>Select a target folder above to run the Blood analyzer.</p>
+              <p>Select a target folder above to run a scan.</p>
             </div>
           )}
         </div>

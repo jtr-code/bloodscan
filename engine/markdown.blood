@@ -90,7 +90,6 @@ priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
             i += 1
             continue
         }
-        // Find closing ']' on same line
         let close_bracket: Option<u64> = .None
         let j = i + 1
         while j < n {
@@ -110,7 +109,6 @@ priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
             i = cb + 1
             continue
         }
-        // Find closing ')'
         let close_paren: Option<u64> = .None
         let k = cb + 2
         while k < n {

@@ -43,9 +43,9 @@ export function TelemetryStrip({ report }: { report: ScanReport | null }) {
       </div>
 
       <div className="telemetry-cell">
-        <div className="telemetry-label">Blood Engine Time</div>
+        <div className="telemetry-label">Scan Time</div>
         <div className="telemetry-value mono">{report ? `${report.duration_ms} ms` : '—'}</div>
-        <div className="telemetry-sub">Native release binary</div>
+        <div className="telemetry-sub">Engine duration</div>
       </div>
     </section>
   );
