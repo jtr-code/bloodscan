@@ -83,6 +83,29 @@ export class FixedWindowRateLimiter {
   }
 }
 
+const CLONE_TIMEOUT_MS = 90_000;
+const GITHUB_SCAN_TIMEOUT_MS = 30_000;
+const GITHUB_SCAN_MAX_BUFFER = 15 * 1024 * 1024;
+
+export function classifyGithubScanError(err: unknown): { status: number; message: string } {
+  const e = (err ?? {}) as { killed?: boolean; code?: string; stderr?: string };
+  if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+    return { status: 413, message: 'Scan output exceeded the 15 MiB size limit.' };
+  }
+  if (e.killed || e.code === 'ETIMEDOUT') {
+    return { status: 504, message: 'Repository clone or scan timed out.' };
+  }
+  const stderr = typeof e.stderr === 'string' ? e.stderr.toLowerCase() : '';
+  if (
+    stderr.includes('repository not found') ||
+    stderr.includes('could not read username') ||
+    stderr.includes('authentication failed')
+  ) {
+    return { status: 404, message: 'Repository not found or not publicly accessible.' };
+  }
+  return { status: 502, message: 'Unable to clone or scan that public GitHub repository.' };
+}
+
 export async function scanPublicGithubRepo(opts: {
   cloneUrl: string;
   slug: string;
@@ -106,7 +129,7 @@ export async function scanPublicGithubRepo(opts: {
         cloneDir,
       ],
       {
-        timeout: 20_000,
+        timeout: CLONE_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
         signal: opts.signal,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
@@ -114,8 +137,8 @@ export async function scanPublicGithubRepo(opts: {
     );
 
     const { stdout } = await execFileAsync(opts.bloodBin, [cloneDir, '--json'], {
-      timeout: 15_000,
-      maxBuffer: 5 * 1024 * 1024,
+      timeout: GITHUB_SCAN_TIMEOUT_MS,
+      maxBuffer: GITHUB_SCAN_MAX_BUFFER,
       signal: opts.signal,
     });
 

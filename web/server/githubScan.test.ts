@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { FixedWindowRateLimiter, parsePublicGithubUrl } from './githubScan';
+import { classifyGithubScanError, FixedWindowRateLimiter, parsePublicGithubUrl } from './githubScan';
 
 describe('parsePublicGithubUrl', () => {
   it('rejects empty, non-https, or non-github.com URLs', () => {
@@ -43,5 +43,16 @@ describe('FixedWindowRateLimiter', () => {
     expect(blocked.allowed).toBe(false);
     now += 61_000;
     expect(limiter.check('127.0.0.1').allowed).toBe(true);
+  });
+});
+
+describe('classifyGithubScanError', () => {
+  it('maps timeouts to 504, missing/private repos to 404, and buffer overflows to 413', () => {
+    expect(classifyGithubScanError({ killed: true, signal: 'SIGTERM' }).status).toBe(504);
+    expect(
+      classifyGithubScanError({ stderr: 'remote: Repository not found.\nfatal: repository not found' }).status,
+    ).toBe(404);
+    expect(classifyGithubScanError({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }).status).toBe(413);
+    expect(classifyGithubScanError(new Error('unexpected')).status).toBe(502);
   });
 });

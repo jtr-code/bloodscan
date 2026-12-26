@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Plugin } from 'vite';
 import {
+  classifyGithubScanError,
   FixedWindowRateLimiter,
   parsePublicGithubUrl,
   scanPublicGithubRepo,
@@ -260,18 +261,15 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       if ((err as { name?: string }).name === 'AbortError' || ac.signal.aborted) {
         return;
       }
+      const classified = classifyGithubScanError(err);
       logEvent('warn', 'github_scan_failed', {
         requestId,
         slug: parsed.slug,
+        status: classified.status,
         durationMs: Date.now() - started,
       });
       if (!res.writableEnded) {
-        sendJson(
-          res,
-          502,
-          { error: 'Unable to clone or scan that public GitHub repository.' },
-          requestId,
-        );
+        sendJson(res, classified.status, { error: classified.message }, requestId);
       }
     } finally {
       res.off('close', onClose);
