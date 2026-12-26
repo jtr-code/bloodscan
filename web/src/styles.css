@@ -250,6 +250,18 @@ input {
   align-items: center;
   gap: 8px;
   margin-top: 10px;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+@starting-style {
+  .presets-row {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
 }
 
 .presets-label {
@@ -413,6 +425,21 @@ input {
   align-items: center;
 }
 
+.copy-pop {
+  animation: copy-pop 200ms var(--ease-out);
+}
+
+@keyframes copy-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .btn-layer {
   position: relative;
   z-index: 1;
@@ -429,6 +456,7 @@ input {
 }
 
 .tablist {
+  position: relative;
   display: inline-flex;
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -463,23 +491,28 @@ input {
 
 .tab-pill-bg {
   position: absolute;
-  inset: 0;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
   border-radius: 7px;
   background: var(--bg-surface);
   box-shadow: 0 1px 2px rgba(20, 20, 19, 0.06);
+  pointer-events: none;
+  opacity: 0;
   z-index: 0;
 }
 
-.tab-indicator {
+.tab-pill-bg::after {
+  content: "";
   position: absolute;
   inset: auto 10px 0;
   height: 2.5px;
   border-radius: 999px;
   background: var(--blood);
-  z-index: 2;
 }
 
 .mode-switch {
+  position: relative;
   display: inline-flex;
   gap: 4px;
   padding: 3px;
@@ -512,10 +545,14 @@ input {
 
 .mode-pill-bg {
   position: absolute;
-  inset: 0;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
   border-radius: 7px;
   background: var(--bg-surface);
   box-shadow: 0 1px 3px rgba(20, 20, 19, 0.09);
+  pointer-events: none;
+  opacity: 0;
   z-index: 0;
 }
 
@@ -560,6 +597,7 @@ input {
 }
 
 .kind-pills {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -588,9 +626,12 @@ input {
 
 .kind-pill-bg {
   position: absolute;
-  inset: -1px;
+  top: 0;
+  left: 0;
   border-radius: 999px;
   background: var(--ink-primary);
+  pointer-events: none;
+  opacity: 0;
   z-index: 0;
 }
 
@@ -743,7 +784,13 @@ table.data-table tr:last-child td {
   background: var(--blood);
   border-radius: 999px;
   transform-origin: left;
-  transition: transform 240ms var(--ease-out);
+  transition: transform 320ms var(--ease-out);
+}
+
+@starting-style {
+  .bar-fill {
+    transform: scaleX(0);
+  }
 }
 
 .topbar-actions {
@@ -778,6 +825,18 @@ table.data-table tr:last-child td {
   margin: 10px 0 0;
   font-size: 12.5px;
   color: var(--ink-secondary);
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+@starting-style {
+  .privacy-note {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
 }
 
 dialog.modal-dialog {
@@ -1098,7 +1157,8 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   .engine-dot.scanning,
   .skeleton-row,
   .spin-icon,
-  .panel-progress::after {
+  .panel-progress::after,
+  .copy-pop {
     animation: none;
   }
 
@@ -1111,6 +1171,8 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
     transform: none;
   }
 
+  .presets-row,
+  .privacy-note,
   .bar-fill,
   .alert-banner,
   dialog.modal-dialog,
@@ -1120,6 +1182,8 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
     transition-duration: 120ms;
   }
 
+  .presets-row,
+  .privacy-note,
   .alert-banner,
   dialog.modal-dialog,
   dialog.modal-dialog[data-open="true"]:not([data-closing]) {
@@ -1127,6 +1191,8 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   }
 
   @starting-style {
+    .presets-row,
+    .privacy-note,
     .alert-banner {
       opacity: 0;
       transform: none;

@@ -1,6 +1,5 @@
 import { Check, CheckCircle2, ChevronLeft, ChevronRight, Copy } from 'lucide-react';
-import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { BrokenLink, DebtItem, ScanReport } from '../types';
 
 export type ActiveTab = 'links' | 'debt' | 'files';
@@ -36,15 +35,9 @@ function LocationButton({ file, line }: { file: string; line: number }) {
     >
       <span className="loc-text">{loc}</span>
       {copied ? (
-        <motion.span
-          key="copied"
-          className="inline-icon"
-          initial={{ scale: 0.6, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: 'spring', bounce: 0.25, duration: 0.24 }}
-        >
+        <span className="inline-icon copy-pop">
           <Check size={13} strokeWidth={2} color="var(--ok)" aria-hidden="true" />
-        </motion.span>
+        </span>
       ) : (
         <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
       )}
@@ -129,8 +122,27 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
 
   const normalizedQuery = query.trim().toLowerCase();
 
+  const links = useMemo(
+    () => filterBrokenLinks(report.broken_links, normalizedQuery),
+    [report.broken_links, normalizedQuery],
+  );
+  const debtItems = useMemo(
+    () => filterDebtItems(report.debt_items, normalizedQuery, debtKind),
+    [report.debt_items, normalizedQuery, debtKind],
+  );
+  const maxExtLines = useMemo(
+    () => Math.max(1, ...report.extensions.map((e) => e.lines)),
+    [report.extensions],
+  );
+  const filteredFiles = useMemo(
+    () =>
+      report.largest_files.filter(
+        (f) => !normalizedQuery || f.path.toLowerCase().includes(normalizedQuery),
+      ),
+    [report.largest_files, normalizedQuery],
+  );
+
   if (tab === 'links') {
-    const links = filterBrokenLinks(report.broken_links, normalizedQuery);
     if (links.length === 0) {
       return (
         <div className="empty-state">
@@ -185,8 +197,7 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
   }
 
   if (tab === 'debt') {
-    const items = filterDebtItems(report.debt_items, normalizedQuery, debtKind);
-    if (items.length === 0) {
+    if (debtItems.length === 0) {
       return (
         <div className="empty-state">
           <CheckCircle2 size={28} strokeWidth={1.75} color="var(--ok)" aria-hidden="true" />
@@ -200,7 +211,7 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
       );
     }
 
-    const pageItems = items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+    const pageItems = debtItems.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
     return (
       <>
@@ -240,15 +251,10 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
             </tbody>
           </table>
         </div>
-        <PaginationBar total={items.length} page={page} onPageChange={setPage} />
+        <PaginationBar total={debtItems.length} page={page} onPageChange={setPage} />
       </>
     );
   }
-
-  const maxExtLines = Math.max(1, ...report.extensions.map((e) => e.lines));
-  const filteredFiles = report.largest_files.filter(
-    (f) => !normalizedQuery || f.path.toLowerCase().includes(normalizedQuery),
-  );
 
   return (
     <div className="files-grid">
@@ -272,12 +278,11 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
                   <td className="nums">{ext.lines.toLocaleString()}</td>
                   <td>
                     <div className="bar-track" aria-hidden="true">
-                      <motion.div
+                      <div
                         className="bar-fill"
-                        style={{ transformOrigin: 'left' }}
-                        initial={{ scaleX: 0 }}
-                        animate={{ scaleX: Math.max(0.04, ext.lines / maxExtLines) }}
-                        transition={{ type: 'spring', bounce: 0, duration: 0.42 }}
+                        style={{
+                          transform: `scaleX(${Math.max(0.04, ext.lines / maxExtLines)})`,
+                        }}
                       />
                     </div>
                   </td>

@@ -1,16 +1,52 @@
 import { AlertCircle, Download, FolderSearch, Globe, Loader2, Play, Search } from 'lucide-react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useRef, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { FindingsTable, type ActiveTab } from './components/FindingsTable';
 import { TelemetryStrip } from './components/TelemetryStrip';
+import { useSettleEffect, useSlidingIndicator } from './lib/motion';
 import type { ConfigPreset, ScanConfig, ScanReport } from './types';
 
 const DEBT_KINDS = ['ALL', 'TODO', 'FIXME', 'HACK', 'XXX', 'shortcut'];
 const TAB_ORDER: ActiveTab[] = ['links', 'debt', 'files'];
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 type ScanSourceMode = 'local' | 'github';
+
+function DebtKindPills({
+  debtKind,
+  onSelect,
+}: {
+  debtKind: string;
+  onSelect: (kind: string) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+  const pillRef = useRef<HTMLSpanElement | null>(null);
+
+  useSlidingIndicator(containerRef, activeRef, pillRef, debtKind, {
+    duration: 220,
+    trackVertical: true,
+  });
+
+  return (
+    <div ref={containerRef} className="kind-pills" role="group" aria-label="Filter by marker kind">
+      <span ref={pillRef} className="kind-pill-bg" aria-hidden="true" />
+      {DEBT_KINDS.map((kind) => (
+        <button
+          key={kind}
+          ref={(el) => {
+            if (debtKind === kind) activeRef.current = el;
+          }}
+          type="button"
+          aria-pressed={debtKind === kind}
+          className={`kind-pill ${debtKind === kind ? 'active' : ''}`}
+          onClick={() => onSelect(kind)}
+        >
+          <span className="btn-layer">{kind}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export default function App() {
   const [mode, setMode] = useState<ScanSourceMode>('local');
@@ -23,16 +59,34 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<ActiveTab>('links');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [debtKind, setDebtKind] = useState('ALL');
   const [exportOpen, setExportOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const lastNavKeyboardRef = useRef(false);
+  const modeSwitchRef = useRef<HTMLDivElement | null>(null);
+  const activeModeRef = useRef<HTMLButtonElement | null>(null);
+  const modePillRef = useRef<HTMLSpanElement | null>(null);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const activeTabRef = useRef<HTMLButtonElement | null>(null);
+  const tabPillRef = useRef<HTMLSpanElement | null>(null);
   const tabRefs = useRef<Record<ActiveTab, HTMLButtonElement | null>>({
     links: null,
     debt: null,
     files: null,
   });
   const baseId = useId();
+
+  useSlidingIndicator(modeSwitchRef, activeModeRef, modePillRef, mode, { duration: 240 });
+  useSlidingIndicator(tabListRef, activeTabRef, tabPillRef, tab, {
+    instant: lastNavKeyboardRef.current,
+    duration: 240,
+  });
+  const tabPanelRef = useSettleEffect(tab, {
+    y: 4,
+    duration: 170,
+    skip: lastNavKeyboardRef.current,
+  });
 
   async function executeScan(endpoint: '/api/scan' | '/api/scan-github', payload: Record<string, string>) {
     abortRef.current?.abort();
@@ -142,7 +196,6 @@ export default function App() {
   const debtCount = report?.debt_items.length ?? 0;
 
   return (
-    <MotionConfig reducedMotion="user">
     <main className="shell">
       <header className="topbar">
         <div className="brand">
@@ -182,38 +235,29 @@ export default function App() {
 
       <section className="scan-bar" aria-label="Target repository">
         <div className="mode-row">
-          <div className="mode-switch" role="group" aria-label="Scan source">
+          <div ref={modeSwitchRef} className="mode-switch" role="group" aria-label="Scan source">
+            <span ref={modePillRef} className="mode-pill-bg" aria-hidden="true" />
             <button
+              ref={(el) => {
+                if (mode === 'local') activeModeRef.current = el;
+              }}
               type="button"
               className={`mode-btn ${mode === 'local' ? 'mode-active' : ''}`}
               aria-pressed={mode === 'local'}
               onClick={() => setMode('local')}
             >
-              {mode === 'local' && (
-                <motion.span
-                  layoutId="scan-mode-pill"
-                  className="mode-pill-bg"
-                  transition={{ type: 'spring', bounce: 0.14, duration: 0.34 }}
-                  aria-hidden="true"
-                />
-              )}
               <FolderSearch size={14} strokeWidth={1.85} aria-hidden="true" className="btn-layer" />
               <span className="btn-layer">Local Folder</span>
             </button>
             <button
+              ref={(el) => {
+                if (mode === 'github') activeModeRef.current = el;
+              }}
               type="button"
               className={`mode-btn ${mode === 'github' ? 'mode-active' : ''}`}
               aria-pressed={mode === 'github'}
               onClick={() => setMode('github')}
             >
-              {mode === 'github' && (
-                <motion.span
-                  layoutId="scan-mode-pill"
-                  className="mode-pill-bg"
-                  transition={{ type: 'spring', bounce: 0.14, duration: 0.34 }}
-                  aria-hidden="true"
-                />
-              )}
               <Globe size={14} strokeWidth={1.85} aria-hidden="true" className="btn-layer" />
               <span className="btn-layer">Public GitHub URL</span>
             </button>
@@ -252,91 +296,56 @@ export default function App() {
           </button>
         </form>
 
-        <AnimatePresence mode="wait" initial={false}>
-          {mode === 'local' && presets.length > 0 && (
-            <motion.div
-              key="presets-local"
-              className="presets-row"
-              initial={{ opacity: 0, y: -3 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 3 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-            >
-              <span className="presets-label">Quick targets:</span>
-              {presets.map((preset) => (
-                <button
-                  key={preset.path}
-                  type="button"
-                  className={`preset-pill ${targetPath === preset.path ? 'active' : ''}`}
-                  onClick={() => {
-                    setTargetPath(preset.path);
-                    runCurrentScan(preset.path);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </motion.div>
-          )}
+        {mode === 'local' && presets.length > 0 && (
+          <div className="presets-row">
+            <span className="presets-label">Quick targets:</span>
+            {presets.map((preset) => (
+              <button
+                key={preset.path}
+                type="button"
+                className={`preset-pill ${targetPath === preset.path ? 'active' : ''}`}
+                onClick={() => {
+                  setTargetPath(preset.path);
+                  runCurrentScan(preset.path);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        )}
 
-          {mode === 'github' && (
-            <motion.p
-              key="privacy-github"
-              className="privacy-note"
-              initial={{ opacity: 0, y: -3 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 3 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-            >
-              Zero-retention check: public repositories are shallow-cloned into an isolated temp folder
-              and deleted immediately after the report is generated.
-            </motion.p>
-          )}
-        </AnimatePresence>
+        {mode === 'github' && (
+          <p className="privacy-note">
+            Zero-retention check: public repositories are shallow-cloned into an isolated temp folder
+            and deleted immediately after the report is generated.
+          </p>
+        )}
       </section>
 
-      <AnimatePresence initial={false}>
-        {error && (
-          <motion.div
-            key={error}
-            role="alert"
-            className="alert-banner"
-            initial={{ opacity: 0, y: -6, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.985 }}
-            transition={{ duration: 0.2, ease: EASE_OUT }}
-          >
-            <div className="alert-left">
-              <AlertCircle size={17} strokeWidth={2} aria-hidden="true" />
-              <span>{error}</span>
-            </div>
-            <button type="button" className="preset-pill" onClick={() => runCurrentScan()}>
-              Retry
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {error && (
+        <div role="alert" className="alert-banner">
+          <div className="alert-left">
+            <AlertCircle size={17} strokeWidth={2} aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <button type="button" className="preset-pill" onClick={() => runCurrentScan()}>
+            Retry
+          </button>
+        </div>
+      )}
 
       <TelemetryStrip report={report} />
 
       <section className="panel" aria-label="Diagnostic results" aria-busy={loading}>
-        <AnimatePresence>
-          {loading && (
-            <motion.div
-              className="panel-progress"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              aria-hidden="true"
-            />
-          )}
-        </AnimatePresence>
+        {loading && <div className="panel-progress" aria-hidden="true" />}
         <div className="panel-toolbar">
-          <div role="tablist" aria-label="Report views" className="tablist">
+          <div ref={tabListRef} role="tablist" aria-label="Report views" className="tablist">
+            <span ref={tabPillRef} className="tab-pill-bg" aria-hidden="true" />
             <button
               ref={(el) => {
                 tabRefs.current.links = el;
+                if (tab === 'links') activeTabRef.current = el;
               }}
               id={`${baseId}-tab-links`}
               type="button"
@@ -347,30 +356,6 @@ export default function App() {
               onClick={() => selectTabByPointer('links')}
               onKeyDown={(e) => handleTabKeyDown(e, 'links')}
             >
-              {tab === 'links' && (
-                <>
-                  <motion.span
-                    layoutId="report-tab-bg"
-                    className="tab-pill-bg"
-                    transition={
-                      lastNavKeyboardRef.current
-                        ? { duration: 0 }
-                        : { type: 'spring', bounce: 0, duration: 0.28 }
-                    }
-                    aria-hidden="true"
-                  />
-                  <motion.span
-                    layoutId="report-tab-indicator"
-                    className="tab-indicator"
-                    transition={
-                      lastNavKeyboardRef.current
-                        ? { duration: 0 }
-                        : { type: 'spring', bounce: 0, duration: 0.28 }
-                    }
-                    aria-hidden="true"
-                  />
-                </>
-              )}
               <span className="btn-layer">Broken Links</span>
               <span className={`tab-count btn-layer ${brokenCount > 0 ? 'has-issues' : ''}`}>
                 {brokenCount.toLocaleString()}
@@ -379,6 +364,7 @@ export default function App() {
             <button
               ref={(el) => {
                 tabRefs.current.debt = el;
+                if (tab === 'debt') activeTabRef.current = el;
               }}
               id={`${baseId}-tab-debt`}
               type="button"
@@ -389,36 +375,13 @@ export default function App() {
               onClick={() => selectTabByPointer('debt')}
               onKeyDown={(e) => handleTabKeyDown(e, 'debt')}
             >
-              {tab === 'debt' && (
-                <>
-                  <motion.span
-                    layoutId="report-tab-bg"
-                    className="tab-pill-bg"
-                    transition={
-                      lastNavKeyboardRef.current
-                        ? { duration: 0 }
-                        : { type: 'spring', bounce: 0, duration: 0.28 }
-                    }
-                    aria-hidden="true"
-                  />
-                  <motion.span
-                    layoutId="report-tab-indicator"
-                    className="tab-indicator"
-                    transition={
-                      lastNavKeyboardRef.current
-                        ? { duration: 0 }
-                        : { type: 'spring', bounce: 0, duration: 0.28 }
-                    }
-                    aria-hidden="true"
-                  />
-                </>
-              )}
               <span className="btn-layer">Tech Debt</span>
               <span className="tab-count btn-layer">{debtCount.toLocaleString()}</span>
             </button>
             <button
               ref={(el) => {
                 tabRefs.current.files = el;
+                if (tab === 'files') activeTabRef.current = el;
               }}
               id={`${baseId}-tab-files`}
               type="button"
@@ -429,69 +392,13 @@ export default function App() {
               onClick={() => selectTabByPointer('files')}
               onKeyDown={(e) => handleTabKeyDown(e, 'files')}
             >
-              {tab === 'files' && (
-                <>
-                  <motion.span
-                    layoutId="report-tab-bg"
-                    className="tab-pill-bg"
-                    transition={
-                      lastNavKeyboardRef.current
-                        ? { duration: 0 }
-                        : { type: 'spring', bounce: 0, duration: 0.28 }
-                    }
-                    aria-hidden="true"
-                  />
-                  <motion.span
-                    layoutId="report-tab-indicator"
-                    className="tab-indicator"
-                    transition={
-                      lastNavKeyboardRef.current
-                        ? { duration: 0 }
-                        : { type: 'spring', bounce: 0, duration: 0.28 }
-                    }
-                    aria-hidden="true"
-                  />
-                </>
-              )}
               <span className="btn-layer">Files</span>
               <span className="tab-count btn-layer">{(report?.total_files ?? 0).toLocaleString()}</span>
             </button>
           </div>
 
           <div className="filter-controls">
-            <AnimatePresence initial={false}>
-              {tab === 'debt' && (
-                <motion.div
-                  className="kind-pills"
-                  role="group"
-                  aria-label="Filter by marker kind"
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={{ duration: 0.16, ease: EASE_OUT }}
-                >
-                  {DEBT_KINDS.map((kind) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      aria-pressed={debtKind === kind}
-                      className={`kind-pill ${debtKind === kind ? 'active' : ''}`}
-                      onClick={() => setDebtKind(kind)}
-                    >
-                      {debtKind === kind && (
-                        <motion.span
-                          layoutId="debt-kind-bg"
-                          className="kind-pill-bg"
-                          transition={{ type: 'spring', bounce: 0.14, duration: 0.26 }}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="btn-layer">{kind}</span>
-                    </button>
-                  ))}
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {tab === 'debt' && <DebtKindPills debtKind={debtKind} onSelect={setDebtKind} />}
             <label className="search-wrap">
               <Search size={14} strokeWidth={1.75} color="var(--ink-secondary)" aria-hidden="true" />
               <input
@@ -514,18 +421,9 @@ export default function App() {
               <div className="skeleton-row" />
             </div>
           ) : report ? (
-            <motion.div
-              key={tab}
-              initial={lastNavKeyboardRef.current ? false : { opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={
-                lastNavKeyboardRef.current
-                  ? { duration: 0 }
-                  : { duration: 0.2, ease: EASE_OUT }
-              }
-            >
-              <FindingsTable tab={tab} report={report} query={query} debtKind={debtKind} />
-            </motion.div>
+            <div ref={tabPanelRef}>
+              <FindingsTable tab={tab} report={report} query={deferredQuery} debtKind={debtKind} />
+            </div>
           ) : (
             <div className="empty-state">
               <p className="empty-title">Ready to scan</p>
@@ -543,6 +441,5 @@ export default function App() {
         />
       )}
     </main>
-    </MotionConfig>
   );
 }
