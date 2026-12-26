@@ -68,6 +68,56 @@ function DebtKindPills({
   );
 }
 
+function PresetPills({
+  presets,
+  targetPath,
+  onSelect,
+}: {
+  presets: ConfigPreset[];
+  targetPath: string;
+  onSelect: (path: string) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+  const pillRef = useRef<HTMLSpanElement | null>(null);
+  const activePath = presets.some((p) => p.path === targetPath) ? targetPath : '';
+
+  if (!activePath) {
+    activeRef.current = null;
+  }
+
+  useSlidingIndicator(containerRef, activeRef, pillRef, activePath, {
+    duration: 220,
+    trackVertical: true,
+  });
+
+  return (
+    <div className="presets-row">
+      <span className="presets-label">Quick targets:</span>
+      <div ref={containerRef} className="preset-pills" role="group" aria-label="Quick targets">
+        <span ref={pillRef} className="preset-pill-bg" aria-hidden="true" />
+        {presets.map((preset) => {
+          const isActive = targetPath === preset.path;
+          return (
+            <button
+              key={preset.path}
+              ref={(el) => {
+                if (isActive) activeRef.current = el;
+              }}
+              type="button"
+              aria-pressed={isActive}
+              className={`preset-pill ${isActive ? 'active' : ''}`}
+              onClick={() => onSelect(preset.path)}
+            >
+              <span className="btn-layer">{preset.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [mode, setMode] = useState<ScanSourceMode>('local');
   const [targetPath, setTargetPath] = useState('');
@@ -325,22 +375,14 @@ export default function App() {
         </form>
 
         {mode === 'local' && presets.length > 0 && (
-          <div className="presets-row">
-            <span className="presets-label">Quick targets:</span>
-            {presets.map((preset) => (
-              <button
-                key={preset.path}
-                type="button"
-                className={`preset-pill ${targetPath === preset.path ? 'active' : ''}`}
-                onClick={() => {
-                  setTargetPath(preset.path);
-                  runCurrentScan(preset.path);
-                }}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+          <PresetPills
+            presets={presets}
+            targetPath={targetPath}
+            onSelect={(path) => {
+              setTargetPath(path);
+              runCurrentScan(path);
+            }}
+          />
         )}
 
         {mode === 'github' && (

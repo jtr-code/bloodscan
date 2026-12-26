@@ -34,7 +34,14 @@ export function useSlidingIndicator(
     const container = containerRef.current;
     const activeEl = activeRef.current;
     const indicator = indicatorRef.current;
-    if (!container || !activeEl || !indicator) return;
+    if (!container || !indicator) return;
+
+    if (!activeKey || !activeEl) {
+      animRef.current?.cancel();
+      indicator.style.opacity = '0';
+      prevKeyRef.current = activeKey;
+      return;
+    }
 
     const cRect = container.getBoundingClientRect();
     const aRect = activeEl.getBoundingClientRect();
@@ -46,6 +53,7 @@ export function useSlidingIndicator(
 
     const canAnimate =
       initializedRef.current &&
+      Boolean(prevKeyRef.current) &&
       prevKeyRef.current !== activeKey &&
       !instant &&
       !prefersReducedMotion() &&

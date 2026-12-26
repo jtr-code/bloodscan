@@ -269,7 +269,15 @@ input {
   color: var(--ink-secondary);
 }
 
+.preset-pills {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .preset-pill {
+  position: relative;
   border: 1px solid var(--border-hairline);
   background: var(--bg-paper);
   color: var(--ink-primary);
@@ -286,8 +294,19 @@ input {
 
 .preset-pill.active {
   border-color: var(--ink-primary);
-  background: var(--ink-primary);
+  background: transparent;
   color: #ffffff;
+}
+
+.preset-pill-bg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 0;
 }
 
 .alert-banner {
@@ -1140,7 +1159,7 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
     background: var(--blood-hover);
   }
 
-  .preset-pill:hover:not(:disabled) {
+  .preset-pill:hover:not(:disabled):not(.active) {
     border-color: var(--border-strong);
     background: var(--bg-subtle);
   }
