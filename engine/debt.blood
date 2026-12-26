@@ -1,0 +1,59 @@
+namespace bloodscan.debt
+
+priv fn is_ident_byte(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+}
+
+priv fn match_marker(line: str, needle: str, require_colon: bool) -> bool {
+    let pos = line.find(needle) catch { _ => return false }
+    if pos > 0 && is_ident_byte(line.byte(pos - 1)) {
+        return false
+    }
+    let after = pos + needle.len()
+    if after >= line.len() {
+        return !require_colon
+    }
+    let b = line.byte(after)
+    if require_colon {
+        b == 58
+    } else {
+        b == 58 || b == 32 || b == 9 || b == 40 || b == 41 || b == 45
+    }
+}
+
+priv fn classify_line(line: str) -> Option<str> {
+    if match_marker(line, "TODO", false) { return .Some("TODO") }
+    if match_marker(line, "FIXME", false) { return .Some("FIXME") }
+    if match_marker(line, "HACK", false) { return .Some("HACK") }
+    if match_marker(line, "XXX", false) { return .Some("XXX") }
+    if match_marker(line, "shortcut", true) { return .Some("shortcut") }
+    .None
+}
+
+priv fn trim_snippet(line: str) -> str {
+    let trimmed = line.trim()
+    if trimmed.len() <= 180 {
+        return trimmed
+    }
+    let cut = trimmed.floor_char_boundary(180)
+    let out = trimmed[0..cut].clone()
+    out.push("...")
+    out
+}
+
+pub fn scan_lines(rel_file: str, content: str) -> Vec<bloodscan.types.DebtItem> {
+    let items: Vec<bloodscan.types.DebtItem> = []
+    let line_no: u64 = 0
+    for line in content.lines() {
+        line_no += 1
+        if classify_line(line) is .Some(kind) {
+            items.push(bloodscan.types.DebtItem {
+                file: rel_file.clone(),
+                line: line_no,
+                kind,
+                text: trim_snippet(line),
+            })
+        }
+    }
+    items
+}

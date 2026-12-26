@@ -1,0 +1,32 @@
+namespace bloodscan.debt
+
+test "detects debt markers with exact line numbers and skips identifier false positives" {
+    let src = """
+// normal comment
+// TODO: wire caching layer
+let todo_count = 0
+/* FIXME broken edge case */
+# HACK temporary fallback
+// XXX verify overflow guard
+// shortcut: linear scan up to 10k files, upgrade to index later
+fn method_helper() {}
+"""
+    let items = scan_lines("engine/demo.blood", src)
+    assert items.len() == 5
+    assert items[0].file == "engine/demo.blood"
+    assert items[0].line == 2
+    assert items[0].kind == "TODO"
+    assert items[0].text.contains("wire caching layer")
+
+    assert items[1].line == 4
+    assert items[1].kind == "FIXME"
+
+    assert items[2].line == 5
+    assert items[2].kind == "HACK"
+
+    assert items[3].line == 6
+    assert items[3].kind == "XXX"
+
+    assert items[4].line == 7
+    assert items[4].kind == "shortcut"
+}
