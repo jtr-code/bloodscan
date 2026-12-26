@@ -586,6 +586,14 @@ input {
   background: var(--bg-paper);
   border: 1px solid var(--border-hairline);
   border-radius: 8px;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.search-wrap:focus-within {
+  border-color: var(--ink-primary);
+  box-shadow: 0 0 0 3px rgba(20, 20, 19, 0.08);
 }
 
 .search-input {
@@ -593,7 +601,77 @@ input {
   background: transparent;
   outline: none;
   font-size: 13px;
-  width: 210px;
+  width: 200px;
+}
+
+.search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 140ms var(--ease-out),
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.search-clear:active {
+  transform: scale(0.9);
+}
+
+@starting-style {
+  .search-clear {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+}
+
+.scan-live-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--blood-tint);
+  color: var(--blood);
+  font-size: 12.5px;
+  font-weight: 600;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+@starting-style {
+  .scan-live-banner {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.panel-results {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.panel-results.is-scanning {
+  opacity: 0.45;
 }
 
 .kind-pills {
@@ -738,6 +816,18 @@ table.data-table tr:last-child td {
   padding: 44px 24px;
   text-align: center;
   color: var(--ink-secondary);
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out);
+}
+
+@starting-style {
+  .empty-state {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 
 .empty-title {
@@ -1046,6 +1136,11 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
     color: var(--ink-primary);
   }
 
+  .search-clear:hover {
+    background: var(--border-strong);
+    color: var(--ink-primary);
+  }
+
   .icon-close:hover,
   .loc-btn:hover {
     background: var(--bg-subtle);
@@ -1175,6 +1270,9 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   .privacy-note,
   .bar-fill,
   .alert-banner,
+  .search-clear,
+  .scan-live-banner,
+  .empty-state,
   dialog.modal-dialog,
   dialog.modal-dialog[data-open="true"]:not([data-closing]),
   dialog.modal-dialog::backdrop,
@@ -1185,6 +1283,9 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   .presets-row,
   .privacy-note,
   .alert-banner,
+  .search-clear,
+  .scan-live-banner,
+  .empty-state,
   dialog.modal-dialog,
   dialog.modal-dialog[data-open="true"]:not([data-closing]) {
     transform: none;
@@ -1193,7 +1294,10 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   @starting-style {
     .presets-row,
     .privacy-note,
-    .alert-banner {
+    .alert-banner,
+    .search-clear,
+    .scan-live-banner,
+    .empty-state {
       opacity: 0;
       transform: none;
     }

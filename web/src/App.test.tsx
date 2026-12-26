@@ -218,4 +218,50 @@ describe('App', () => {
     expect(screen.getByText(/Showing 101–125 of 125/i)).toBeInTheDocument();
     expect(screen.getByText('src/file-101.ts:101')).toBeInTheDocument();
   });
+
+  it('shows Clear filter button when typing and live scanning banner on rescan', async () => {
+    const deferred: { resolve: ((res: Response) => void) | null } = { resolve: null };
+    let callCount = 0;
+    installFetchMock(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify(mockReport), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        deferred.resolve = resolve;
+      });
+    });
+
+    render(<App />);
+    await screen.findByText('./missing-arch.md');
+
+    expect(screen.queryByRole('button', { name: /Clear filter/i })).not.toBeInTheDocument();
+    const input = screen.getByPlaceholderText(/Filter findings/i);
+    fireEvent.change(input, { target: { value: 'missing' } });
+    const clearBtn = screen.getByRole('button', { name: /Clear filter/i });
+    expect(clearBtn).toBeInTheDocument();
+
+    fireEvent.click(clearBtn);
+    expect(input).toHaveValue('');
+    expect(screen.queryByRole('button', { name: /Clear filter/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'engine' }));
+    expect(await screen.findByText(/Scanning repository files/i)).toBeInTheDocument();
+
+    deferred.resolve?.(
+      new Response(JSON.stringify(mockReport), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Scanning repository files/i)).not.toBeInTheDocument();
+    });
+  });
 });

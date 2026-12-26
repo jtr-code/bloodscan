@@ -1,4 +1,4 @@
-import { AlertCircle, Download, FolderSearch, Globe, Loader2, Play, Search } from 'lucide-react';
+import { AlertCircle, Download, FolderSearch, Globe, Loader2, Play, Search, X } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useRef, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { FindingsTable, type ActiveTab } from './components/FindingsTable';
@@ -70,6 +70,7 @@ export default function App() {
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const activeTabRef = useRef<HTMLButtonElement | null>(null);
   const tabPillRef = useRef<HTMLSpanElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const tabRefs = useRef<Record<ActiveTab, HTMLButtonElement | null>>({
     links: null,
     debt: null,
@@ -82,9 +83,12 @@ export default function App() {
     instant: lastNavKeyboardRef.current,
     duration: 240,
   });
-  const tabPanelRef = useSettleEffect(tab, {
-    y: 4,
-    duration: 170,
+  const resultsKey = `${tab}:${deferredQuery}:${debtKind}:${report?.root ?? ''}:${report?.duration_ms ?? 0}`;
+  const isFilterOnly = deferredQuery !== '' || debtKind !== 'ALL';
+  const tabPanelRef = useSettleEffect(resultsKey, {
+    y: isFilterOnly ? 0 : 4,
+    duration: isFilterOnly ? 140 : 180,
+    startOpacity: isFilterOnly ? 0.72 : 0.2,
     skip: lastNavKeyboardRef.current,
   });
 
@@ -399,9 +403,10 @@ export default function App() {
 
           <div className="filter-controls">
             {tab === 'debt' && <DebtKindPills debtKind={debtKind} onSelect={setDebtKind} />}
-            <label className="search-wrap">
+            <div className="search-wrap">
               <Search size={14} strokeWidth={1.75} color="var(--ink-secondary)" aria-hidden="true" />
               <input
+                ref={searchInputRef}
                 type="search"
                 className="search-input"
                 value={query}
@@ -409,11 +414,34 @@ export default function App() {
                 placeholder="Filter findings…"
                 aria-label="Filter findings"
               />
-            </label>
+              {query && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label="Clear filter"
+                  onClick={() => {
+                    setQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <X size={12} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         <div role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`}>
+          {loading && report && (
+            <div className="scan-live-banner" role="status" aria-live="polite">
+              <Loader2 size={14} strokeWidth={2.2} className="spin-icon" aria-hidden="true" />
+              <span>
+                {mode === 'github'
+                  ? 'Cloning and analyzing public GitHub repository…'
+                  : 'Scanning repository files…'}
+              </span>
+            </div>
+          )}
           {loading && !report ? (
             <div className="skeleton-list" aria-label="Loading scan results">
               <div className="skeleton-row" />
@@ -421,7 +449,7 @@ export default function App() {
               <div className="skeleton-row" />
             </div>
           ) : report ? (
-            <div ref={tabPanelRef}>
+            <div ref={tabPanelRef} className={`panel-results ${loading ? 'is-scanning' : ''}`}>
               <FindingsTable tab={tab} report={report} query={deferredQuery} debtKind={debtKind} />
             </div>
           ) : (
