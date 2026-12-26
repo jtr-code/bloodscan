@@ -25,7 +25,6 @@ const mockReport: ScanReport = {
       line: 14,
       text: 'Architecture',
       target: './missing-arch.md',
-      resolved: '/workspace/blood-prototype/docs/missing-arch.md',
     },
   ],
   debt_items: [

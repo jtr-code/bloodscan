@@ -57,10 +57,14 @@ describe('validateScanPath', () => {
     if (!res.ok) expect(res.status).toBe(403);
   });
 
-  it('rejects symlink escapes out of the allowed root with 403', () => {
-    const res = validateScanPath(escapeSymlink, rootDir);
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.status).toBe(403);
+  it('rejects symlink escapes and nested missing paths under symlinks with 403', () => {
+    const direct = validateScanPath(escapeSymlink, rootDir);
+    expect(direct.ok).toBe(false);
+    if (!direct.ok) expect(direct.status).toBe(403);
+
+    const nested = validateScanPath(path.join(escapeSymlink, 'nonexistent', 'sub'), rootDir);
+    expect(nested.ok).toBe(false);
+    if (!nested.ok) expect(nested.status).toBe(403);
   });
 
   it('rejects non-existent paths with 404', () => {

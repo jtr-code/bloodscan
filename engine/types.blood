@@ -6,7 +6,6 @@ pub struct BrokenLink {
     pub line: u64,
     pub text: str,
     pub target: str,
-    pub resolved: str,
 }
 
 @derive(std.Json, Eq, Show)

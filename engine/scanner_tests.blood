@@ -37,3 +37,22 @@ test "scan_repo fails on missing root directory" {
         assert res.is_err()
     }
 }
+
+test "handles empty files, non-utf8 without nul, and >2MiB files gracefully" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/edge")?
+        std.sys.write_text("/edge/empty.txt", "")?
+
+        let bad_utf8: Vec<u8> = [128, 129, 255]
+        std.sys.Fs.write("/edge/nonutf8.bin", bad_utf8)?
+
+        let big_limit: u64 = 2 * 1024 * 1024 + 10
+        let big_bytes = Vec.filled<u8>(big_limit, 65)
+        std.sys.Fs.write("/edge/huge.txt", big_bytes)?
+
+        let report = scan_repo("/edge")?
+        assert report.total_files == 1
+        assert report.total_lines == 0
+        assert report.skipped_files == 2
+    }
+}

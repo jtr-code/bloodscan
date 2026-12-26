@@ -28,7 +28,7 @@ test "scan report encodes to json" {
         total_lines: 10,
         total_bytes: 120,
         skipped_files: 0,
-        broken_links: [],
+        broken_links: [BrokenLink { file: "README.md", line: 2, text: "Guide", target: "docs/guide.md" }],
         debt_items: [],
         extensions: [ExtStat { ext: "md", files: 1, lines: 10, bytes: 120 }],
         largest_files: [FileStat { path: "README.md", lines: 10, bytes: 120, ext: "md" }],

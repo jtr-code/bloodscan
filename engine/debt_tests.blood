@@ -30,3 +30,15 @@ fn method_helper() {}
     assert items[4].line == 7
     assert items[4].kind == "shortcut"
 }
+
+test "detects marker after identifier substring on same line and truncates utf8 safely" {
+    let long_suffix = "é"
+    for _ in 0..200 {
+        long_suffix.push("é")
+    }
+    let src = "const TODO_LIST = []; // TODO: real marker ${long_suffix}\n"
+    let items = scan_lines("src/a.ts", src)
+    assert items.len() == 1
+    assert items[0].kind == "TODO"
+    assert items[0].text.ends_with("...")
+}

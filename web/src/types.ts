@@ -3,7 +3,6 @@ export interface BrokenLink {
   line: number;
   text: string;
   target: string;
-  resolved: string;
 }
 
 export interface DebtItem {

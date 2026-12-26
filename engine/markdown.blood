@@ -152,6 +152,16 @@ pub fn extract_links(content: str) -> Vec<ExtractedLink> {
     out
 }
 
+priv fn is_within_root(norm_root: str, resolved: str) -> bool {
+    if resolved == norm_root {
+        return true
+    }
+    if norm_root == "/" {
+        return resolved.starts_with("/")
+    }
+    resolved.starts_with("${norm_root}/")
+}
+
 pub fn scan_markdown_file(
     repo_root: str,
     rel_file: str,
@@ -161,26 +171,39 @@ pub fn scan_markdown_file(
     let links = extract_links(content)
     if links.is_empty() { return broken }
 
-    let full_file = std.path.join(repo_root, rel_file)
-    let base_dir = std.path.parent(full_file) catch { NotFound { .. } => repo_root.clone() }
+    let norm_root = std.path.normalize(repo_root)
+    let full_file = std.path.join(norm_root, rel_file)
+    let base_dir = std.path.parent(full_file) catch { NotFound { .. } => norm_root.clone() }
 
     for link in links {
         let fs_rel = strip_query_and_fragment(link.target)
         if fs_rel.is_empty() { continue }
         let raw_resolved = if fs_rel.starts_with("/") {
-            std.path.join(repo_root, fs_rel[1..fs_rel.len()].clone())
+            std.path.join(norm_root, fs_rel[1..fs_rel.len()].clone())
         } else {
             std.path.join(base_dir, fs_rel)
         }
         let resolved = std.path.normalize(raw_resolved)
-        let ok = std.sys.Fs.exists(resolved) ?? false
+        let ok = if !is_within_root(norm_root, resolved) {
+            false
+        } else {
+            let st = std.sys.Fs.lstat(resolved) catch { std.sys.IoError { .. } => {
+                broken.push(bloodscan.types.BrokenLink {
+                    file: rel_file.clone(),
+                    line: link.line,
+                    text: link.text,
+                    target: link.target,
+                })
+                continue
+            } }
+            !(st.kind is .Symlink)
+        }
         if !ok {
             broken.push(bloodscan.types.BrokenLink {
                 file: rel_file.clone(),
                 line: link.line,
                 text: link.text,
                 target: link.target,
-                resolved,
             })
         }
     }

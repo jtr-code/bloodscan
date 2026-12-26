@@ -57,3 +57,16 @@ test "resolves root markdown file links cleanly" {
         assert broken[0].target == "docs/dead.md"
     }
 }
+
+test "flags links escaping repo_root even if target exists outside repo" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo/docs")?
+        std.sys.Fs.make_dir_all("/outside")?
+        std.sys.write_text("/outside/secret.txt", "secret")?
+
+        let content = "[Escape](../../outside/secret.txt)\n"
+        let broken = scan_markdown_file("/repo", "docs/readme.md", content)
+        assert broken.len() == 1
+        assert broken[0].target == "../../outside/secret.txt"
+    }
+}

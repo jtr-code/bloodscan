@@ -5,6 +5,27 @@ export type ScanGuardResult =
   | { ok: true; resolved: string }
   | { ok: false; status: number; error: string };
 
+function isWithinRoot(target: string, root: string): boolean {
+  return target === root || target.startsWith(root + path.sep);
+}
+
+function findNearestExistingRealpath(startPath: string): string | null {
+  let current = startPath;
+  while (true) {
+    try {
+      return fs.realpathSync(current);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        return null;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return null;
+      current = parent;
+    }
+  }
+}
+
 export function validateScanPath(
   rawPath: unknown,
   allowRoot: string,
@@ -27,37 +48,29 @@ export function validateScanPath(
   const candidate = path.isAbsolute(rawPath.trim())
     ? rawPath.trim()
     : path.resolve(rootReal, rawPath.trim());
+  const lexical = path.resolve(candidate);
 
-  const isInsideLexical = (p: string): boolean =>
-    p === rootReal ||
-    p.startsWith(rootReal + path.sep) ||
-    p === allowAbs ||
-    p.startsWith(allowAbs + path.sep);
+  // Reject lexically out-of-root paths before touching the filesystem so EACCES/ENOENT never leak existence.
+  if (!isWithinRoot(lexical, rootReal) && !isWithinRoot(lexical, allowAbs)) {
+    return { ok: false, status: 403, error: 'Path is outside the allowed workspace root.' };
+  }
 
   let targetReal: string;
   try {
-    targetReal = fs.realpathSync(candidate);
+    targetReal = fs.realpathSync(lexical);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') {
-      const lexical = path.resolve(candidate);
-      if (!isInsideLexical(lexical)) {
+      const ancestorReal = findNearestExistingRealpath(path.dirname(lexical));
+      if (ancestorReal !== null && !isWithinRoot(ancestorReal, rootReal)) {
         return { ok: false, status: 403, error: 'Path is outside the allowed workspace root.' };
-      }
-      try {
-        const parentReal = fs.realpathSync(path.dirname(lexical));
-        if (parentReal !== rootReal && !parentReal.startsWith(rootReal + path.sep)) {
-          return { ok: false, status: 403, error: 'Path is outside the allowed workspace root.' };
-        }
-      } catch {
-        // Parent also missing; lexical already verified within allowRoot.
       }
       return { ok: false, status: 404, error: 'Directory not found.' };
     }
     return { ok: false, status: 400, error: 'Unable to resolve target path.' };
   }
 
-  if (targetReal !== rootReal && !targetReal.startsWith(rootReal + path.sep)) {
+  if (!isWithinRoot(targetReal, rootReal)) {
     return { ok: false, status: 403, error: 'Path is outside the allowed workspace root.' };
   }
 

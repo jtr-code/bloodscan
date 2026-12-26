@@ -5,19 +5,23 @@ priv fn is_ident_byte(b: u8) -> bool {
 }
 
 priv fn match_marker(line: str, needle: str, require_colon: bool) -> bool {
-    let pos = line.find(needle) catch { NotFound { .. } => return false }
-    if pos > 0 && is_ident_byte(line.byte(pos - 1)) {
-        return false
-    }
-    let after = pos + needle.len()
-    if after >= line.len() {
-        return !require_colon
-    }
-    let b = line.byte(after)
-    if require_colon {
-        b == 58
-    } else {
-        b == 58 || b == 32 || b == 9 || b == 40 || b == 41 || b == 45
+    loop (start: u64 = 0) {
+        if start >= line.len() { return false }
+        let pos = line.find_from(needle, start) catch { NotFound { .. } => return false }
+        let before_ok = pos == 0 || !is_ident_byte(line.byte(pos - 1))
+        let after = pos + needle.len()
+        let after_ok = if after >= line.len() {
+            !require_colon
+        } else {
+            let b = line.byte(after)
+            if require_colon {
+                b == 58
+            } else {
+                b == 58 || b == 32 || b == 9 || b == 40 || b == 41 || b == 45
+            }
+        }
+        if before_ok && after_ok { return true }
+        continue(pos + 1)
     }
 }
 
