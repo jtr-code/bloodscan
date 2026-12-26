@@ -1,5 +1,5 @@
 import { Download, FileText, Lock, Printer, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   buildHtmlAuditReport,
   buildMarkdownReport,
@@ -25,39 +25,71 @@ function triggerDownload(filename: string, content: string, mime: string) {
 
 export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) {
   const [preparedFor, setPreparedFor] = useState('');
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const pressedOutsideRef = useRef(false);
+  const titleId = useId();
   const health = computeHealthScore(report);
 
   useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) {
+      dialog.showModal();
     }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+
+    // Fallback light-dismiss for browsers without native <dialog closedby="any"> (Safari).
+    if ('closedBy' in HTMLDialogElement.prototype) return;
+
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    const onDown = (e: PointerEvent) => {
+      pressedOutsideRef.current = isOutside(e);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (pressedOutsideRef.current && isOutside(e)) {
+        dialog.close();
+      }
+      pressedOutsideRef.current = false;
+    };
+
+    dialog.addEventListener('pointerdown', onDown);
+    dialog.addEventListener('pointerup', onUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', onDown);
+      dialog.removeEventListener('pointerup', onUp);
+    };
+  }, []);
 
   const safeSlug = report.root.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-|-$/g, '') || 'repo';
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="export-modal-title"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog
+      ref={dialogRef}
+      className="modal-dialog"
+      aria-labelledby={titleId}
+      onClose={onClose}
+      {...({ closedby: 'any' } as Record<string, string>)}
+    >
+      <div className="modal-card">
         <div className="modal-head">
           <div>
-            <h2 id="export-modal-title" className="modal-title">
+            <h1 id={titleId} className="modal-title">
               Export Handover Audit Report
-            </h2>
+            </h1>
             <p className="modal-sub">
               Health Score: <strong>{health.score}/100 (Grade {health.grade})</strong> ·{' '}
               {report.broken_links.length} broken links · {report.debt_items.length} debt markers
             </p>
           </div>
-          <button type="button" className="icon-close" onClick={onClose} aria-label="Close export dialog">
-            <X size={18} strokeWidth={2} />
+          <button
+            type="button"
+            className="icon-close"
+            onClick={() => dialogRef.current?.close()}
+            aria-label="Close export dialog"
+          >
+            <X size={18} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
 
@@ -66,6 +98,7 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
             <span>Client or project label (optional)</span>
             <input
               type="text"
+              autoFocus
               className="modal-input"
               value={preparedFor}
               onChange={(e) => setPreparedFor(e.target.value)}
@@ -85,7 +118,7 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
                 )
               }
             >
-              <FileText size={14} strokeWidth={1.85} />
+              <FileText size={14} strokeWidth={1.85} aria-hidden="true" />
               <span>Download Markdown (Free)</span>
             </button>
 
@@ -100,14 +133,14 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
                 )
               }
             >
-              <Download size={14} strokeWidth={2} />
+              <Download size={14} strokeWidth={2} aria-hidden="true" />
               <span>Download Client HTML / Print PDF</span>
             </button>
           </div>
 
           <div className="upgrade-box">
             <div className="upgrade-head">
-              <Lock size={15} strokeWidth={2} color="var(--blood)" />
+              <Lock size={15} strokeWidth={2} color="var(--blood)" aria-hidden="true" />
               <strong>Agency Audit Pass — $49 one-time</strong>
             </div>
             <p className="upgrade-copy">
@@ -122,7 +155,7 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
                   rel="noopener noreferrer"
                   className="scan-btn"
                 >
-                  <Printer size={14} strokeWidth={2} />
+                  <Printer size={14} strokeWidth={2} aria-hidden="true" />
                   <span>Get Agency Pass ($49)</span>
                 </a>
               ) : (
@@ -130,13 +163,17 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
                   Set <code>BLOODSCAN_CHECKOUT_URL</code> to link your Stripe Checkout Session.
                 </span>
               )}
-              <button type="button" className="preset-pill" onClick={onClose}>
+              <button
+                type="button"
+                className="preset-pill"
+                onClick={() => dialogRef.current?.close()}
+              >
                 Continue with Free
               </button>
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

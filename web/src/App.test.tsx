@@ -154,10 +154,43 @@ describe('App', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Export Audit Report/i }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.tagName).toBe('DIALOG');
     expect(screen.getByText(/Agency Audit Pass/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Continue with Free/i }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('paginates large result sets and supports ArrowRight tab navigation', async () => {
+    const manyDebt = Array.from({ length: 125 }, (_, i) => ({
+      file: `src/file-${i + 1}.ts`,
+      line: i + 1,
+      kind: 'TODO',
+      text: `// TODO: item ${i + 1}`,
+    }));
+    installFetchMock(async () =>
+      new Response(JSON.stringify({ ...mockReport, debt_items: manyDebt }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText('./missing-arch.md');
+
+    const linksTab = screen.getByRole('tab', { name: /Broken Links/i });
+    linksTab.focus();
+    fireEvent.keyDown(linksTab, { key: 'ArrowRight' });
+
+    expect(screen.getByRole('tab', { name: /Tech Debt/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/Showing 1–100 of 125/i)).toBeInTheDocument();
+    expect(screen.getByText('src/file-1.ts:1')).toBeInTheDocument();
+    expect(screen.queryByText('src/file-101.ts:101')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    expect(screen.getByText(/Showing 101–125 of 125/i)).toBeInTheDocument();
+    expect(screen.getByText('src/file-101.ts:101')).toBeInTheDocument();
   });
 });

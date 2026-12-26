@@ -1,8 +1,9 @@
-import { Check, CheckCircle2, Copy } from 'lucide-react';
-import { useState } from 'react';
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, Copy } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { BrokenLink, DebtItem, ScanReport } from '../types';
 
 export type ActiveTab = 'links' | 'debt' | 'files';
+const PAGE_SIZE = 100;
 
 interface FindingsTableProps {
   tab: ActiveTab;
@@ -32,9 +33,59 @@ function LocationButton({ file, line }: { file: string; line: number }) {
       onClick={handleCopy}
       title={`Copy ${loc}`}
     >
-      <span>{loc}</span>
-      {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={12} strokeWidth={1.75} />}
+      <span className="loc-text">{loc}</span>
+      {copied ? (
+        <Check size={13} strokeWidth={2} aria-hidden="true" />
+      ) : (
+        <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+      )}
     </button>
+  );
+}
+
+function PaginationBar({
+  total,
+  page,
+  onPageChange,
+}: {
+  total: number;
+  page: number;
+  onPageChange: (next: number) => void;
+}) {
+  if (total <= PAGE_SIZE) return null;
+  const totalPages = Math.ceil(total / PAGE_SIZE);
+  const start = page * PAGE_SIZE + 1;
+  const end = Math.min(total, (page + 1) * PAGE_SIZE);
+
+  return (
+    <div className="pagination-bar">
+      <span className="pagination-info nums">
+        Showing {start}–{end} of {total.toLocaleString()}
+      </span>
+      <div className="pagination-controls">
+        <button
+          type="button"
+          className="preset-pill"
+          disabled={page === 0}
+          onClick={() => onPageChange(page - 1)}
+        >
+          <ChevronLeft size={14} strokeWidth={2} aria-hidden="true" />
+          <span>Previous</span>
+        </button>
+        <span className="pagination-page nums">
+          Page {page + 1} / {totalPages}
+        </span>
+        <button
+          type="button"
+          className="preset-pill"
+          disabled={page + 1 >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+        >
+          <span>Next</span>
+          <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -61,6 +112,12 @@ function filterDebtItems(items: DebtItem[], q: string, kind: string): DebtItem[]
 }
 
 export function FindingsTable({ tab, report, query, debtKind }: FindingsTableProps) {
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    setPage(0);
+  }, [tab, query, debtKind, report]);
+
   const normalizedQuery = query.trim().toLowerCase();
 
   if (tab === 'links') {
@@ -68,7 +125,7 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
     if (links.length === 0) {
       return (
         <div className="empty-state">
-          <CheckCircle2 size={28} strokeWidth={1.75} color="var(--ok)" />
+          <CheckCircle2 size={28} strokeWidth={1.75} color="var(--ok)" aria-hidden="true" />
           <p className="empty-title">
             {report.broken_links.length === 0
               ? 'No broken Markdown links found'
@@ -83,31 +140,38 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
       );
     }
 
+    const pageItems = links.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
     return (
-      <div className="table-scroll">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Location</th>
-              <th>Link Text</th>
-              <th>Target</th>
-            </tr>
-          </thead>
-          <tbody>
-            {links.map((item, idx) => (
-              <tr key={`${item.file}:${item.line}:${item.target}:${idx}`}>
-                <td>
-                  <LocationButton file={item.file} line={item.line} />
-                </td>
-                <td>{item.text || '—'}</td>
-                <td>
-                  <span className="badge badge-danger">{item.target}</span>
-                </td>
+      <>
+        <div tabIndex={0} role="region" aria-label="Broken Markdown links" className="table-scroll">
+          <table className="data-table responsive-stack">
+            <thead>
+              <tr>
+                <th scope="col">Location</th>
+                <th scope="col">Link Text</th>
+                <th scope="col">Target</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {pageItems.map((item, idx) => (
+                <tr key={`${item.file}:${item.line}:${item.target}:${idx}`}>
+                  <td data-label="Location">
+                    <LocationButton file={item.file} line={item.line} />
+                  </td>
+                  <td data-label="Link Text" className="wrap-cell">
+                    {item.text || '—'}
+                  </td>
+                  <td data-label="Target" className="wrap-cell">
+                    <span className="badge badge-danger">{item.target}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar total={links.length} page={page} onPageChange={setPage} />
+      </>
     );
   }
 
@@ -116,7 +180,7 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
     if (items.length === 0) {
       return (
         <div className="empty-state">
-          <CheckCircle2 size={28} strokeWidth={1.75} color="var(--ok)" />
+          <CheckCircle2 size={28} strokeWidth={1.75} color="var(--ok)" aria-hidden="true" />
           <p className="empty-title">
             {report.debt_items.length === 0
               ? 'No tech debt markers found'
@@ -127,41 +191,48 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
       );
     }
 
+    const pageItems = items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
     return (
-      <div className="table-scroll">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Location</th>
-              <th>Kind</th>
-              <th>Snippet</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item, idx) => (
-              <tr key={`${item.file}:${item.line}:${item.kind}:${idx}`}>
-                <td>
-                  <LocationButton file={item.file} line={item.line} />
-                </td>
-                <td>
-                  <span
-                    className={`badge ${
-                      item.kind === 'FIXME' || item.kind === 'XXX'
-                        ? 'badge-danger'
-                        : item.kind === 'shortcut'
-                          ? 'badge-neutral'
-                          : 'badge-warn'
-                    }`}
-                  >
-                    {item.kind}
-                  </span>
-                </td>
-                <td className="snippet">{item.text}</td>
+      <>
+        <div tabIndex={0} role="region" aria-label="Tech debt markers" className="table-scroll">
+          <table className="data-table responsive-stack">
+            <thead>
+              <tr>
+                <th scope="col">Location</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Snippet</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {pageItems.map((item, idx) => (
+                <tr key={`${item.file}:${item.line}:${item.kind}:${idx}`}>
+                  <td data-label="Location">
+                    <LocationButton file={item.file} line={item.line} />
+                  </td>
+                  <td data-label="Kind">
+                    <span
+                      className={`badge ${
+                        item.kind === 'FIXME' || item.kind === 'XXX'
+                          ? 'badge-danger'
+                          : item.kind === 'shortcut'
+                            ? 'badge-neutral'
+                            : 'badge-warn'
+                      }`}
+                    >
+                      {item.kind}
+                    </span>
+                  </td>
+                  <td data-label="Snippet" className="snippet">
+                    {item.text}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar total={items.length} page={page} onPageChange={setPage} />
+      </>
     );
   }
 
@@ -174,21 +245,21 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
     <div className="files-grid">
       <div className="files-col">
         <h2 className="col-heading">Languages &amp; Extensions</h2>
-        <div className="table-scroll">
+        <div tabIndex={0} role="region" aria-label="Languages and extensions" className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Ext</th>
-                <th>Files</th>
-                <th>Lines</th>
-                <th>Share</th>
+                <th scope="col">Ext</th>
+                <th scope="col">Files</th>
+                <th scope="col">Lines</th>
+                <th scope="col">Share</th>
               </tr>
             </thead>
             <tbody>
-              {report.extensions.map((ext) => (
+              {report.extensions.slice(0, 50).map((ext) => (
                 <tr key={ext.ext}>
                   <td className="mono">{ext.ext}</td>
-                  <td className="nums">{ext.files}</td>
+                  <td className="nums">{ext.files.toLocaleString()}</td>
                   <td className="nums">{ext.lines.toLocaleString()}</td>
                   <td>
                     <div className="bar-track" aria-hidden="true">
@@ -207,13 +278,13 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
 
       <div className="files-col">
         <h2 className="col-heading">Largest Files (Top 15)</h2>
-        <div className="table-scroll">
+        <div tabIndex={0} role="region" aria-label="Largest files" className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Path</th>
-                <th>Ext</th>
-                <th>Lines</th>
+                <th scope="col">Path</th>
+                <th scope="col">Ext</th>
+                <th scope="col">Lines</th>
               </tr>
             </thead>
             <tbody>
@@ -226,7 +297,7 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
               ) : (
                 filteredFiles.map((file) => (
                   <tr key={file.path}>
-                    <td className="mono">{file.path}</td>
+                    <td className="mono wrap-cell">{file.path}</td>
                     <td>
                       <span className="badge badge-neutral">{file.ext}</span>
                     </td>

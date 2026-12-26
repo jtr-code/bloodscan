@@ -1,11 +1,12 @@
 import { AlertCircle, Download, FolderSearch, Globe, Play, Search } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { FindingsTable, type ActiveTab } from './components/FindingsTable';
 import { TelemetryStrip } from './components/TelemetryStrip';
 import type { ConfigPreset, ScanConfig, ScanReport } from './types';
 
 const DEBT_KINDS = ['ALL', 'TODO', 'FIXME', 'HACK', 'XXX', 'shortcut'];
+const TAB_ORDER: ActiveTab[] = ['links', 'debt', 'files'];
 
 type ScanSourceMode = 'local' | 'github';
 
@@ -23,6 +24,12 @@ export default function App() {
   const [debtKind, setDebtKind] = useState('ALL');
   const [exportOpen, setExportOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const tabRefs = useRef<Record<ActiveTab, HTMLButtonElement | null>>({
+    links: null,
+    debt: null,
+    files: null,
+  });
+  const baseId = useId();
 
   async function executeScan(endpoint: '/api/scan' | '/api/scan-github', payload: Record<string, string>) {
     abortRef.current?.abort();
@@ -107,6 +114,21 @@ export default function App() {
     runCurrentScan();
   }
 
+  function handleTabKeyDown(e: React.KeyboardEvent, current: ActiveTab) {
+    const idx = TAB_ORDER.indexOf(current);
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TAB_ORDER.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = TAB_ORDER.length - 1;
+
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const nextTab = TAB_ORDER[nextIdx];
+    setTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  }
+
   const brokenCount = report?.broken_links.length ?? 0;
   const debtCount = report?.debt_items.length ?? 0;
 
@@ -137,7 +159,7 @@ export default function App() {
               className="preset-pill export-trigger"
               onClick={() => setExportOpen(true)}
             >
-              <Download size={14} strokeWidth={1.85} />
+              <Download size={14} strokeWidth={1.85} aria-hidden="true" />
               <span>Export Audit Report</span>
             </button>
           )}
@@ -150,23 +172,23 @@ export default function App() {
 
       <section className="scan-bar" aria-label="Target repository">
         <div className="mode-row">
-          <div className="tablist" role="group" aria-label="Scan source">
+          <div className="mode-switch" role="group" aria-label="Scan source">
             <button
               type="button"
-              className={`tab-btn ${mode === 'local' ? 'mode-active' : ''}`}
+              className={`mode-btn ${mode === 'local' ? 'mode-active' : ''}`}
               aria-pressed={mode === 'local'}
               onClick={() => setMode('local')}
             >
-              <FolderSearch size={14} strokeWidth={1.85} />
+              <FolderSearch size={14} strokeWidth={1.85} aria-hidden="true" />
               <span>Local Folder</span>
             </button>
             <button
               type="button"
-              className={`tab-btn ${mode === 'github' ? 'mode-active' : ''}`}
+              className={`mode-btn ${mode === 'github' ? 'mode-active' : ''}`}
               aria-pressed={mode === 'github'}
               onClick={() => setMode('github')}
             >
-              <Globe size={14} strokeWidth={1.85} />
+              <Globe size={14} strokeWidth={1.85} aria-hidden="true" />
               <span>Public GitHub URL</span>
             </button>
           </div>
@@ -175,9 +197,9 @@ export default function App() {
         <form className="scan-form" onSubmit={handleSubmit}>
           <label className="path-input-wrap">
             {mode === 'github' ? (
-              <Globe size={17} strokeWidth={1.75} color="var(--ink-secondary)" />
+              <Globe size={17} strokeWidth={1.75} color="var(--ink-secondary)" aria-hidden="true" />
             ) : (
-              <FolderSearch size={17} strokeWidth={1.75} color="var(--ink-secondary)" />
+              <FolderSearch size={17} strokeWidth={1.75} color="var(--ink-secondary)" aria-hidden="true" />
             )}
             <input
               type="text"
@@ -195,7 +217,7 @@ export default function App() {
             />
           </label>
           <button type="submit" className="scan-btn" disabled={loading}>
-            <Play size={14} strokeWidth={2.2} />
+            <Play size={14} strokeWidth={2.2} aria-hidden="true" />
             <span>{loading ? 'Scanning…' : mode === 'github' ? 'Audit GitHub Repo' : 'Run Scan'}</span>
           </button>
         </form>
@@ -230,7 +252,7 @@ export default function App() {
       {error && (
         <div role="alert" className="alert-banner">
           <div className="alert-left">
-            <AlertCircle size={17} strokeWidth={2} />
+            <AlertCircle size={17} strokeWidth={2} aria-hidden="true" />
             <span>{error}</span>
           </div>
           <button type="button" className="preset-pill" onClick={() => runCurrentScan()}>
@@ -241,40 +263,58 @@ export default function App() {
 
       <TelemetryStrip report={report} />
 
-      <section className="panel" aria-label="Diagnostic results">
+      <section className="panel" aria-label="Diagnostic results" aria-busy={loading}>
         <div className="panel-toolbar">
           <div role="tablist" aria-label="Report views" className="tablist">
             <button
+              ref={(el) => {
+                tabRefs.current.links = el;
+              }}
+              id={`${baseId}-tab-links`}
               type="button"
               role="tab"
               aria-selected={tab === 'links'}
+              tabIndex={tab === 'links' ? 0 : -1}
               className="tab-btn"
               onClick={() => setTab('links')}
+              onKeyDown={(e) => handleTabKeyDown(e, 'links')}
             >
               <span>Broken Links</span>
               <span className={`tab-count ${brokenCount > 0 ? 'has-issues' : ''}`}>
-                {brokenCount}
+                {brokenCount.toLocaleString()}
               </span>
             </button>
             <button
+              ref={(el) => {
+                tabRefs.current.debt = el;
+              }}
+              id={`${baseId}-tab-debt`}
               type="button"
               role="tab"
               aria-selected={tab === 'debt'}
+              tabIndex={tab === 'debt' ? 0 : -1}
               className="tab-btn"
               onClick={() => setTab('debt')}
+              onKeyDown={(e) => handleTabKeyDown(e, 'debt')}
             >
               <span>Tech Debt</span>
-              <span className="tab-count">{debtCount}</span>
+              <span className="tab-count">{debtCount.toLocaleString()}</span>
             </button>
             <button
+              ref={(el) => {
+                tabRefs.current.files = el;
+              }}
+              id={`${baseId}-tab-files`}
               type="button"
               role="tab"
               aria-selected={tab === 'files'}
+              tabIndex={tab === 'files' ? 0 : -1}
               className="tab-btn"
               onClick={() => setTab('files')}
+              onKeyDown={(e) => handleTabKeyDown(e, 'files')}
             >
               <span>Files</span>
-              <span className="tab-count">{report?.total_files ?? 0}</span>
+              <span className="tab-count">{(report?.total_files ?? 0).toLocaleString()}</span>
             </button>
           </div>
 
@@ -285,6 +325,7 @@ export default function App() {
                   <button
                     key={kind}
                     type="button"
+                    aria-pressed={debtKind === kind}
                     className={`kind-pill ${debtKind === kind ? 'active' : ''}`}
                     onClick={() => setDebtKind(kind)}
                   >
@@ -294,7 +335,7 @@ export default function App() {
               </div>
             )}
             <label className="search-wrap">
-              <Search size={14} strokeWidth={1.75} color="var(--ink-secondary)" />
+              <Search size={14} strokeWidth={1.75} color="var(--ink-secondary)" aria-hidden="true" />
               <input
                 type="search"
                 className="search-input"
@@ -307,13 +348,19 @@ export default function App() {
           </div>
         </div>
 
-        <div role="tabpanel">
-          {report ? (
+        <div role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`}>
+          {loading && !report ? (
+            <div className="skeleton-list" aria-label="Loading scan results">
+              <div className="skeleton-row" />
+              <div className="skeleton-row" />
+              <div className="skeleton-row" />
+            </div>
+          ) : report ? (
             <FindingsTable tab={tab} report={report} query={query} debtKind={debtKind} />
           ) : (
             <div className="empty-state">
-              <p className="empty-title">{loading ? 'Scanning repository…' : 'Ready to scan'}</p>
-              <p>Select a target folder above to run a scan.</p>
+              <p className="empty-title">Ready to scan</p>
+              <p>Select a target folder or enter a public GitHub URL above.</p>
             </div>
           )}
         </div>
