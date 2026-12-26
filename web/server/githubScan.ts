@@ -83,6 +83,55 @@ export class FixedWindowRateLimiter {
   }
 }
 
+export class ReportCache<T> {
+  private readonly store = new Map<string, { value: T; expiresAt: number }>();
+
+  constructor(
+    private readonly maxEntries: number,
+    private readonly ttlMs: number,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  get(key: string): T | null {
+    const entry = this.store.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= this.now()) {
+      this.store.delete(key);
+      return null;
+    }
+    this.store.delete(key);
+    this.store.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: T): void {
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else if (this.store.size >= this.maxEntries) {
+      const oldest = this.store.keys().next().value;
+      if (oldest !== undefined) this.store.delete(oldest);
+    }
+    this.store.set(key, { value, expiresAt: this.now() + this.ttlMs });
+  }
+}
+
+export class ConcurrencyGate {
+  private active = 0;
+
+  constructor(private readonly maxConcurrent: number) {}
+
+  tryAcquire(): (() => void) | null {
+    if (this.active >= this.maxConcurrent) return null;
+    this.active += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.active = Math.max(0, this.active - 1);
+    };
+  }
+}
+
 const CLONE_TIMEOUT_MS = 90_000;
 const GITHUB_SCAN_TIMEOUT_MS = 30_000;
 const GITHUB_SCAN_MAX_BUFFER = 15 * 1024 * 1024;

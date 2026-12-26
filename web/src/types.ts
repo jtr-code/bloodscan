@@ -47,6 +47,9 @@ export interface ConfigPreset {
 export interface ScanConfig {
   defaultRoot: string;
   allowRoot: string;
+  localScanEnabled?: boolean;
+  defaultMode?: 'local' | 'github';
   checkoutUrl?: string;
+  stripeCheckoutEnabled?: boolean;
   presets: ConfigPreset[];
 }

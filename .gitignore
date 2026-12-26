@@ -5,6 +5,7 @@ skills-lock.json
 .superpowers/
 node_modules/
 web/dist/
+web/dist-server/
 engine/bloodscan
 engine/target/
 *.log

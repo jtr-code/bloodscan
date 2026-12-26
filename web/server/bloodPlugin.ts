@@ -8,16 +8,29 @@ import { promisify } from 'node:util';
 import type { Plugin } from 'vite';
 import {
   classifyGithubScanError,
+  ConcurrencyGate,
   FixedWindowRateLimiter,
   parsePublicGithubUrl,
+  ReportCache,
   scanPublicGithubRepo,
 } from './githubScan';
 import { validateScanPath } from './scanGuard';
+import {
+  createAgencyCheckoutSession,
+  createFulfilledSessionStore,
+  createStripeClient,
+  processStripeWebhook,
+  signAgencyLicense,
+  verifyAgencyLicense,
+} from './stripeLicense';
 
 const execFileAsync = promisify(execFile);
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_WEBHOOK_BYTES = 128 * 1024;
 const SCAN_TIMEOUT_MS = 15_000;
 const SCAN_MAX_BUFFER = 5 * 1024 * 1024;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_CONCURRENT_CLONES = 2;
 
 function logEvent(
   level: 'info' | 'warn' | 'error',
@@ -27,7 +40,7 @@ function logEvent(
   const payload = JSON.stringify({
     level,
     event,
-    entryPoint: 'vite_api',
+    entryPoint: 'api',
     ts: new Date().toISOString(),
     ...fields,
   });
@@ -40,11 +53,28 @@ function logEvent(
   }
 }
 
+export function applySecurityHeaders(
+  res: ServerResponse,
+  opts: { isHttps?: boolean; isHtml?: boolean } = {},
+): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (opts.isHttps) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  if (opts.isHtml) {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.stripe.com; frame-src https://checkout.stripe.com https://*.stripe.com; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'",
+    );
+  }
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown, requestId?: string): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
+  applySecurityHeaders(res);
   res.setHeader('Cache-Control', 'no-store');
   if (requestId) {
     res.setHeader('X-Request-Id', requestId);
@@ -61,35 +91,51 @@ function isAllowedOrigin(req: IncomingMessage): boolean {
 }
 
 function isJsonContentType(req: IncomingMessage): boolean {
-  const ct = req.headers['content-type'] ?? '';
-  return ct.toLowerCase().split(';')[0].trim() === 'application/json';
+  const ct = req.headers['content-type'];
+  if (!ct) return false;
+  const mime = ct.split(';')[0].trim().toLowerCase();
+  return mime === 'application/json';
 }
 
-function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+function getClientIp(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string') {
+      const first = xff.split(',')[0]?.trim();
+      if (first) return first;
+    }
+  }
+  return req.socket?.remoteAddress ?? 'local';
+}
+
+function getRequestOrigin(req: IncomingMessage, trustProxy: boolean): string | null {
+  const host = req.headers.host;
+  if (!host || /[\s/\\@]/.test(host)) return null;
+  let proto = 'http';
+  if (trustProxy && req.headers['x-forwarded-proto'] === 'https') {
+    proto = 'https';
+  } else if (typeof req.headers.origin === 'string' && req.headers.origin.startsWith('https://')) {
+    proto = 'https';
+  }
+  return `${proto}://${host}`;
+}
+
+function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    req.on('data', (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        reject(Object.assign(new Error('Request body too large.'), { status: 413 }));
+    req.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        reject(Object.assign(new Error('Request payload too large.'), { status: 413 }));
         req.destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(buf);
     });
     req.on('end', () => {
-      try {
-        const text = Buffer.concat(chunks).toString('utf8');
-        const parsed: unknown = text.trim() ? JSON.parse(text) : {};
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          reject(Object.assign(new Error('Expected a JSON object.'), { status: 400 }));
-          return;
-        }
-        resolve(parsed as Record<string, unknown>);
-      } catch {
-        reject(Object.assign(new Error('Invalid JSON payload.'), { status: 400 }));
-      }
+      resolve(Buffer.concat(chunks));
     });
     req.on('error', () => {
       reject(Object.assign(new Error('Failed to read request body.'), { status: 400 }));
@@ -97,15 +143,61 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   });
 }
 
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = await readRawBody(req, MAX_BODY_BYTES);
+  const text = raw.toString('utf8');
+  let parsed: unknown;
+  try {
+    parsed = text.trim() ? JSON.parse(text) : {};
+  } catch {
+    throw Object.assign(new Error('Invalid JSON payload.'), { status: 400 });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw Object.assign(new Error('Expected a JSON object.'), { status: 400 });
+  }
+  return parsed as Record<string, unknown>;
+}
+
 export interface ApiHandlerOptions {
   repoRoot: string;
   allowRoot: string;
   bloodBin: string;
+  enableLocalScan?: boolean;
+  trustProxy?: boolean;
   checkoutUrl?: string;
+  stripeSecretKey?: string;
+  stripePriceId?: string;
+  stripeWebhookSecret?: string;
+  licenseSecret?: string;
 }
 
 export function createApiHandlers(opts: ApiHandlerOptions) {
+  const enableLocalScan = opts.enableLocalScan ?? true;
+  const trustProxy = opts.trustProxy ?? false;
   const githubLimiter = new FixedWindowRateLimiter(10, 5 * 60 * 1000);
+  const githubCache = new ReportCache<Record<string, unknown>>(50, CACHE_TTL_MS);
+  const cloneGate = new ConcurrencyGate(MAX_CONCURRENT_CLONES);
+  const paidSessions = createFulfilledSessionStore();
+  const stripe = opts.stripeSecretKey ? createStripeClient(opts.stripeSecretKey) : null;
+
+  function handleHealth(req: IncomingMessage, res: ServerResponse): void {
+    const requestId = crypto.randomUUID();
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed.' }, requestId);
+      return;
+    }
+    const engineReady = fs.existsSync(opts.bloodBin);
+    sendJson(
+      res,
+      engineReady ? 200 : 503,
+      {
+        ok: engineReady,
+        engine: engineReady,
+        mode: enableLocalScan ? 'local+github' : 'public-github',
+      },
+      requestId,
+    );
+  }
 
   function handleConfig(req: IncomingMessage, res: ServerResponse): void {
     const requestId = crypto.randomUUID();
@@ -121,15 +213,20 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       res,
       200,
       {
-        defaultRoot: opts.repoRoot,
-        allowRoot: opts.allowRoot,
+        localScanEnabled: enableLocalScan,
+        defaultMode: enableLocalScan ? 'local' : 'github',
+        defaultRoot: enableLocalScan ? opts.repoRoot : '',
+        allowRoot: enableLocalScan ? opts.allowRoot : '',
         checkoutUrl: opts.checkoutUrl ?? '',
-        presets: [
-          { label: 'blood-prototype', path: opts.repoRoot },
-          { label: 'engine', path: path.join(opts.repoRoot, 'engine') },
-          { label: 'web', path: path.join(opts.repoRoot, 'web') },
-          { label: 'docs', path: path.join(opts.repoRoot, 'docs') },
-        ],
+        stripeCheckoutEnabled: Boolean(stripe && opts.stripePriceId),
+        presets: enableLocalScan
+          ? [
+              { label: 'blood-prototype', path: opts.repoRoot },
+              { label: 'engine', path: path.join(opts.repoRoot, 'engine') },
+              { label: 'web', path: path.join(opts.repoRoot, 'web') },
+              { label: 'docs', path: path.join(opts.repoRoot, 'docs') },
+            ]
+          : [],
       },
       requestId,
     );
@@ -152,18 +249,6 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       sendJson(res, 415, { error: 'Content-Type must be application/json.' }, requestId);
       return null;
     }
-    if (!fs.existsSync(opts.bloodBin)) {
-      sendJson(
-        res,
-        503,
-        {
-          error: 'Blood scanner binary not found. Run `blood build --release -o bloodscan` inside engine/.',
-        },
-        requestId,
-      );
-      return null;
-    }
-
     try {
       return await readJsonBody(req);
     } catch (err) {
@@ -177,8 +262,30 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
   async function handleScan(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const requestId = crypto.randomUUID();
     const started = Date.now();
+    if (!enableLocalScan) {
+      sendJson(
+        res,
+        403,
+        { error: 'Local filesystem scanning is disabled in public hosting mode.' },
+        requestId,
+      );
+      return;
+    }
+
     const body = await preflightPost(req, res, requestId);
     if (!body) return;
+
+    if (!fs.existsSync(opts.bloodBin)) {
+      sendJson(
+        res,
+        503,
+        {
+          error: 'Blood scanner binary not found. Run `blood build --release -o bloodscan` inside engine/.',
+        },
+        requestId,
+      );
+      return;
+    }
 
     const guard = validateScanPath(body.targetPath, opts.allowRoot);
     if (!guard.ok) {
@@ -222,7 +329,19 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
     const body = await preflightPost(req, res, requestId);
     if (!body) return;
 
-    const ip = req.socket?.remoteAddress ?? 'local';
+    if (!fs.existsSync(opts.bloodBin)) {
+      sendJson(
+        res,
+        503,
+        {
+          error: 'Blood scanner binary not found. Run `blood build --release -o bloodscan` inside engine/.',
+        },
+        requestId,
+      );
+      return;
+    }
+
+    const ip = getClientIp(req, trustProxy);
     const rate = githubLimiter.check(ip);
     if (!rate.allowed) {
       res.setHeader('Retry-After', String(rate.retryAfterSec));
@@ -233,6 +352,29 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
     const parsed = parsePublicGithubUrl(body.repoUrl);
     if (!parsed.ok) {
       sendJson(res, 400, { error: parsed.error }, requestId);
+      return;
+    }
+
+    const cached = githubCache.get(parsed.slug);
+    if (cached) {
+      logEvent('info', 'github_scan_cache_hit', {
+        requestId,
+        slug: parsed.slug,
+        durationMs: Date.now() - started,
+      });
+      sendJson(res, 200, cached, requestId);
+      return;
+    }
+
+    const releaseGate = cloneGate.tryAcquire();
+    if (!releaseGate) {
+      res.setHeader('Retry-After', '5');
+      sendJson(
+        res,
+        503,
+        { error: 'Scanner is busy with other repositories. Please retry in a few seconds.' },
+        requestId,
+      );
       return;
     }
 
@@ -249,6 +391,7 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
         bloodBin: opts.bloodBin,
         signal: ac.signal,
       });
+      githubCache.set(parsed.slug, report);
       if (!res.writableEnded) {
         logEvent('info', 'github_scan_complete', {
           requestId,
@@ -272,37 +415,213 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
         sendJson(res, classified.status, { error: classified.message }, requestId);
       }
     } finally {
+      releaseGate();
       res.off('close', onClose);
     }
   }
 
-  return { handleConfig, handleScan, handleGithubScan };
+  async function handleCheckout(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const requestId = crypto.randomUUID();
+    const body = await preflightPost(req, res, requestId);
+    if (!body) return;
+
+    if (!stripe || !opts.stripePriceId) {
+      sendJson(res, 501, { error: 'Stripe Checkout is not configured on this server.' }, requestId);
+      return;
+    }
+
+    const originUrl = getRequestOrigin(req, trustProxy);
+    if (!originUrl) {
+      sendJson(res, 400, { error: 'Missing valid Host header.' }, requestId);
+      return;
+    }
+
+    try {
+      const session = await createAgencyCheckoutSession({
+        stripe,
+        priceId: opts.stripePriceId,
+        originUrl,
+      });
+      logEvent('info', 'checkout_session_created', { requestId, sessionId: session.id });
+      sendJson(res, 200, { url: session.url, sessionId: session.id }, requestId);
+    } catch (err) {
+      logEvent('error', 'checkout_session_failed', { requestId });
+      sendJson(
+        res,
+        502,
+        { error: err instanceof Error ? err.message : 'Unable to initialize Stripe Checkout.' },
+        requestId,
+      );
+    }
+  }
+
+  async function handleCheckoutSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const requestId = crypto.randomUUID();
+    if (!isAllowedOrigin(req)) {
+      sendJson(res, 403, { error: 'Cross-origin request rejected.' }, requestId);
+      return;
+    }
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed.' }, requestId);
+      return;
+    }
+    if (!stripe || !opts.licenseSecret) {
+      sendJson(res, 501, { error: 'Stripe fulfillment is not configured.' }, requestId);
+      return;
+    }
+
+    const rawUrl = req.url ?? '';
+    const qsIdx = rawUrl.indexOf('?');
+    const params = new URLSearchParams(qsIdx >= 0 ? rawUrl.slice(qsIdx + 1) : '');
+    const sessionId = params.get('session_id')?.trim() ?? '';
+    if (!/^cs_[a-zA-Z0-9_]{8,120}$/.test(sessionId)) {
+      sendJson(res, 400, { error: 'Invalid Stripe Checkout session ID.' }, requestId);
+      return;
+    }
+
+    try {
+      if (!paidSessions.hasPaid(sessionId)) {
+        const session = await stripe.checkout.sessions.retrieve(sessionId);
+        if (session.payment_status !== 'paid') {
+          sendJson(res, 202, { unlocked: false, paymentStatus: session.payment_status }, requestId);
+          return;
+        }
+        paidSessions.markPaid(session.id);
+      }
+      const license = signAgencyLicense(sessionId, opts.licenseSecret);
+      sendJson(res, 200, { unlocked: true, license }, requestId);
+    } catch {
+      sendJson(res, 502, { error: 'Unable to verify Stripe Checkout session.' }, requestId);
+    }
+  }
+
+  async function handleStripeWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const requestId = crypto.randomUUID();
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed.' }, requestId);
+      return;
+    }
+    if (!stripe || !opts.stripeWebhookSecret || !opts.licenseSecret) {
+      sendJson(res, 501, { error: 'Stripe webhook endpoint is not configured.' }, requestId);
+      return;
+    }
+    const sig = req.headers['stripe-signature'];
+    if (typeof sig !== 'string' || !sig) {
+      sendJson(res, 400, { error: 'Missing Stripe-Signature header.' }, requestId);
+      return;
+    }
+
+    try {
+      const rawBody = await readRawBody(req, MAX_WEBHOOK_BYTES);
+      const result = processStripeWebhook({
+        stripe,
+        rawBody,
+        signature: sig,
+        webhookSecret: opts.stripeWebhookSecret,
+        licenseSecret: opts.licenseSecret,
+        store: paidSessions,
+      });
+      logEvent('info', 'stripe_webhook_processed', {
+        requestId,
+        action: result.action,
+        sessionId: result.sessionId,
+      });
+      sendJson(res, 200, { received: true, action: result.action }, requestId);
+    } catch (err) {
+      const status = (err as { status?: number }).status ?? 400;
+      logEvent('warn', 'stripe_webhook_rejected', { requestId });
+      sendJson(res, status, { error: 'Webhook verification failed.' }, requestId);
+    }
+  }
+
+  async function handleVerifyLicense(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const requestId = crypto.randomUUID();
+    const body = await preflightPost(req, res, requestId);
+    if (!body) return;
+
+    if (!opts.licenseSecret) {
+      sendJson(res, 501, { valid: false, error: 'License verification is not configured.' }, requestId);
+      return;
+    }
+
+    const verified = verifyAgencyLicense(body.license, opts.licenseSecret);
+    if (!verified.valid) {
+      sendJson(res, 401, { valid: false, error: 'Invalid Agency Pass license key.' }, requestId);
+      return;
+    }
+
+    sendJson(res, 200, { valid: true, tier: verified.payload.tier }, requestId);
+  }
+
+  return {
+    handleHealth,
+    handleConfig,
+    handleScan,
+    handleGithubScan,
+    handleCheckout,
+    handleCheckoutSession,
+    handleStripeWebhook,
+    handleVerifyLicense,
+  };
 }
 
-export function bloodScanPlugin(): Plugin {
-  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
-  const bloodBin = path.join(repoRoot, 'engine', 'bloodscan');
+export function buildEnvApiOptions(defaults: { repoRoot: string; enableLocalDefault: boolean }): ApiHandlerOptions {
+  const bloodBin = process.env.BLOODSCAN_BIN
+    ? path.resolve(process.env.BLOODSCAN_BIN)
+    : path.join(defaults.repoRoot, 'engine', 'bloodscan');
   const defaultAllowRoot = path.join(os.homedir(), 'Desktop', 'codeSpace');
   const allowRoot = process.env.BLOODSCAN_ALLOW_ROOT
     ? path.resolve(process.env.BLOODSCAN_ALLOW_ROOT)
     : fs.existsSync(defaultAllowRoot)
       ? defaultAllowRoot
-      : repoRoot;
+      : defaults.repoRoot;
+  const enableLocalScan =
+    process.env.BLOODSCAN_ENABLE_LOCAL !== undefined
+      ? process.env.BLOODSCAN_ENABLE_LOCAL === '1'
+      : defaults.enableLocalDefault;
 
-  const { handleConfig, handleScan, handleGithubScan } = createApiHandlers({
-    repoRoot,
+  return {
+    repoRoot: defaults.repoRoot,
     allowRoot,
     bloodBin,
+    enableLocalScan,
+    trustProxy: process.env.BLOODSCAN_TRUST_PROXY === '1',
     checkoutUrl: process.env.BLOODSCAN_CHECKOUT_URL ?? '',
-  });
+    stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',
+    stripePriceId: process.env.STRIPE_PRICE_ID ?? '',
+    stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
+    licenseSecret: process.env.BLOODSCAN_LICENSE_SECRET ?? '',
+  };
+}
 
-  const register = (middlewares: { use: (route: string, handler: (req: IncomingMessage, res: ServerResponse) => void) => void }) => {
-    middlewares.use('/api/config', handleConfig);
+export function bloodScanPlugin(): Plugin {
+  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+  const handlers = createApiHandlers(
+    buildEnvApiOptions({ repoRoot, enableLocalDefault: true }),
+  );
+
+  const register = (
+    middlewares: { use: (route: string, handler: (req: IncomingMessage, res: ServerResponse) => void) => void },
+  ) => {
+    middlewares.use('/api/health', handlers.handleHealth);
+    middlewares.use('/api/config', handlers.handleConfig);
     middlewares.use('/api/scan-github', (req, res) => {
-      void handleGithubScan(req, res);
+      void handlers.handleGithubScan(req, res);
     });
     middlewares.use('/api/scan', (req, res) => {
-      void handleScan(req, res);
+      void handlers.handleScan(req, res);
+    });
+    middlewares.use('/api/checkout/session', (req, res) => {
+      void handlers.handleCheckoutSession(req, res);
+    });
+    middlewares.use('/api/checkout', (req, res) => {
+      void handlers.handleCheckout(req, res);
+    });
+    middlewares.use('/api/stripe/webhook', (req, res) => {
+      void handlers.handleStripeWebhook(req, res);
+    });
+    middlewares.use('/api/license/verify', (req, res) => {
+      void handlers.handleVerifyLicense(req, res);
     });
   };
 

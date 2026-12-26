@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApiHandlers } from './bloodPlugin';
+import { signAgencyLicense } from './stripeLicense';
 
 function makeMockReq(opts: {
   method: string;
@@ -195,5 +196,75 @@ describe('bloodPlugin API handlers', () => {
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect((res.json() as { total_files: number }).total_files).toBe(0);
+  });
+
+  it('disables local scan and hides filesystem paths in public hosting mode', async () => {
+    const { handleConfig, handleHealth, handleScan } = createApiHandlers({
+      repoRoot: repoDir,
+      allowRoot: tmpRoot,
+      bloodBin: fakeBin,
+      enableLocalScan: false,
+    });
+
+    const cfgRes = makeMockRes();
+    handleConfig(makeMockReq({ method: 'GET', headers: { host: 'bloodscan.example' } }), cfgRes);
+    expect(cfgRes.statusCode).toBe(200);
+    expect(cfgRes.json()).toMatchObject({
+      localScanEnabled: false,
+      defaultMode: 'github',
+      defaultRoot: '',
+      allowRoot: '',
+      presets: [],
+    });
+
+    const scanRes = makeMockRes();
+    await handleScan(
+      makeMockReq({
+        method: 'POST',
+        headers: { host: 'bloodscan.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ targetPath: repoDir }),
+      }),
+      scanRes,
+    );
+    expect(scanRes.statusCode).toBe(403);
+
+    const healthRes = makeMockRes();
+    handleHealth(makeMockReq({ method: 'GET' }), healthRes);
+    expect(healthRes.statusCode).toBe(200);
+    expect(healthRes.json()).toMatchObject({ ok: true, engine: true, mode: 'public-github' });
+  });
+
+  it('verifies signed Agency Pass license tokens and rejects invalid tokens', async () => {
+    const secret = 'test_license_secret_123';
+    const validToken = signAgencyLicense('cs_test_ok', secret, 1_700_000_000);
+    const { handleVerifyLicense } = createApiHandlers({
+      repoRoot: repoDir,
+      allowRoot: tmpRoot,
+      bloodBin: fakeBin,
+      licenseSecret: secret,
+    });
+
+    const okRes = makeMockRes();
+    await handleVerifyLicense(
+      makeMockReq({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ license: validToken }),
+      }),
+      okRes,
+    );
+    expect(okRes.statusCode).toBe(200);
+    expect(okRes.json()).toEqual({ valid: true, tier: 'agency' });
+
+    const badRes = makeMockRes();
+    await handleVerifyLicense(
+      makeMockReq({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ license: `${validToken}x` }),
+      }),
+      badRes,
+    );
+    expect(badRes.statusCode).toBe(401);
   });
 });

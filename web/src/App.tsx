@@ -1,4 +1,17 @@
-import { AlertCircle, Download, FolderSearch, Globe, Loader2, Play, Search, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileWarning,
+  FolderSearch,
+  Globe,
+  Link2Off,
+  Loader2,
+  Play,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import {
@@ -13,6 +26,12 @@ import type { ConfigPreset, ScanConfig, ScanReport } from './types';
 
 const DEBT_KINDS = ['ALL', 'TODO', 'FIXME', 'HACK', 'XXX', 'shortcut'];
 const TAB_ORDER: ActiveTab[] = ['links', 'debt', 'files'];
+const LICENSE_STORAGE_KEY = 'bloodscan_agency_license';
+const PUBLIC_DEMO_REPOS: ConfigPreset[] = [
+  { label: 'jtr-code/bloodscan', path: 'https://github.com/jtr-code/bloodscan' },
+  { label: 'expressjs/express', path: 'https://github.com/expressjs/express' },
+  { label: 'vitejs/vite', path: 'https://github.com/vitejs/vite' },
+];
 
 function countFilteredMatches(
   report: ScanReport | null,
@@ -119,11 +138,16 @@ function PresetPills({
 }
 
 export default function App() {
+  const [localScanEnabled, setLocalScanEnabled] = useState(true);
   const [mode, setMode] = useState<ScanSourceMode>('local');
   const [targetPath, setTargetPath] = useState('');
   const [githubUrl, setGithubUrl] = useState('https://github.com/jtr-code/bloodscan');
   const [presets, setPresets] = useState<ConfigPreset[]>([]);
   const [checkoutUrl, setCheckoutUrl] = useState('');
+  const [stripeCheckoutEnabled, setStripeCheckoutEnabled] = useState(false);
+  const [agencyUnlocked, setAgencyUnlocked] = useState(false);
+  const [unlockedBannerKey, setUnlockedBannerKey] = useState<string | null>(null);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -166,6 +190,15 @@ export default function App() {
     skip: lastNavKeyboardRef.current,
   });
 
+  function saveUnlockedLicense(key: string) {
+    setAgencyUnlocked(true);
+    try {
+      window.localStorage?.setItem(LICENSE_STORAGE_KEY, key);
+    } catch {
+      // Ignore storage errors in restricted browsing contexts.
+    }
+  }
+
   async function executeScan(endpoint: '/api/scan' | '/api/scan-github', payload: Record<string, string>) {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -202,8 +235,8 @@ export default function App() {
   }
 
   function runCurrentScan(overridePath?: string) {
-    if (mode === 'github' && !overridePath) {
-      const trimmed = githubUrl.trim();
+    if (mode === 'github' || !localScanEnabled) {
+      const trimmed = (overridePath ?? githubUrl).trim();
       if (!trimmed) {
         setError('Enter a public GitHub repository URL to scan.');
         return;
@@ -224,14 +257,70 @@ export default function App() {
     let active = true;
     (async () => {
       try {
+        const searchParams = new URLSearchParams(window.location.search);
+        const checkoutStatus = searchParams.get('checkout');
+        const sessionId = searchParams.get('session_id');
+
+        if (checkoutStatus === 'success' && sessionId) {
+          try {
+            const verifyRes = await fetch(
+              `/api/checkout/session?session_id=${encodeURIComponent(sessionId)}`,
+            );
+            if (verifyRes.ok && active) {
+              const payload = (await verifyRes.json()) as { unlocked?: boolean; license?: string };
+              if (payload.unlocked && payload.license) {
+                saveUnlockedLicense(payload.license);
+                setUnlockedBannerKey(payload.license);
+              }
+            }
+          } catch {
+            // Keep scan initialization non-blocking even if verification retries later.
+          }
+          window.history.replaceState({}, '', window.location.pathname);
+        } else {
+          let storedKey = '';
+          try {
+            storedKey = window.localStorage?.getItem(LICENSE_STORAGE_KEY) ?? '';
+          } catch {
+            storedKey = '';
+          }
+          if (storedKey) {
+            fetch('/api/license/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ license: storedKey }),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data: { valid?: boolean } | null) => {
+                if (active && data?.valid) setAgencyUnlocked(true);
+              })
+              .catch(() => {});
+          }
+        }
+
         const res = await fetch('/api/config');
         if (!res.ok) throw new Error('Config unavailable');
         const cfg = (await res.json()) as ScanConfig;
         if (!active) return;
+
+        const isLocalAllowed = cfg.localScanEnabled !== false;
+        const nextMode: ScanSourceMode =
+          cfg.defaultMode ?? (isLocalAllowed ? 'local' : 'github');
+
+        setLocalScanEnabled(isLocalAllowed);
+        setMode(nextMode);
         setPresets(cfg.presets ?? []);
         setCheckoutUrl(cfg.checkoutUrl ?? '');
+        setStripeCheckoutEnabled(Boolean(cfg.stripeCheckoutEnabled));
         setTargetPath(cfg.defaultRoot);
-        await executeScan('/api/scan', { targetPath: cfg.defaultRoot });
+
+        if (nextMode === 'github' || !isLocalAllowed) {
+          await executeScan('/api/scan-github', {
+            repoUrl: 'https://github.com/jtr-code/bloodscan',
+          });
+        } else {
+          await executeScan('/api/scan', { targetPath: cfg.defaultRoot });
+        }
       } catch {
         if (!active) return;
         setError('Unable to load initial workspace configuration.');
@@ -312,35 +401,37 @@ export default function App() {
       </header>
 
       <section className="scan-bar" aria-label="Target repository">
-        <div className="mode-row">
-          <div ref={modeSwitchRef} className="mode-switch" role="group" aria-label="Scan source">
-            <span ref={modePillRef} className="mode-pill-bg" aria-hidden="true" />
-            <button
-              ref={(el) => {
-                if (mode === 'local') activeModeRef.current = el;
-              }}
-              type="button"
-              className={`mode-btn ${mode === 'local' ? 'mode-active' : ''}`}
-              aria-pressed={mode === 'local'}
-              onClick={() => setMode('local')}
-            >
-              <FolderSearch size={14} strokeWidth={1.85} aria-hidden="true" className="btn-layer" />
-              <span className="btn-layer">Local Folder</span>
-            </button>
-            <button
-              ref={(el) => {
-                if (mode === 'github') activeModeRef.current = el;
-              }}
-              type="button"
-              className={`mode-btn ${mode === 'github' ? 'mode-active' : ''}`}
-              aria-pressed={mode === 'github'}
-              onClick={() => setMode('github')}
-            >
-              <Globe size={14} strokeWidth={1.85} aria-hidden="true" className="btn-layer" />
-              <span className="btn-layer">Public GitHub URL</span>
-            </button>
+        {localScanEnabled && (
+          <div className="mode-row">
+            <div ref={modeSwitchRef} className="mode-switch" role="group" aria-label="Scan source">
+              <span ref={modePillRef} className="mode-pill-bg" aria-hidden="true" />
+              <button
+                ref={(el) => {
+                  if (mode === 'local') activeModeRef.current = el;
+                }}
+                type="button"
+                className={`mode-btn ${mode === 'local' ? 'mode-active' : ''}`}
+                aria-pressed={mode === 'local'}
+                onClick={() => setMode('local')}
+              >
+                <FolderSearch size={14} strokeWidth={1.85} aria-hidden="true" className="btn-layer" />
+                <span className="btn-layer">Local Folder</span>
+              </button>
+              <button
+                ref={(el) => {
+                  if (mode === 'github') activeModeRef.current = el;
+                }}
+                type="button"
+                className={`mode-btn ${mode === 'github' ? 'mode-active' : ''}`}
+                aria-pressed={mode === 'github'}
+                onClick={() => setMode('github')}
+              >
+                <Globe size={14} strokeWidth={1.85} aria-hidden="true" className="btn-layer" />
+                <span className="btn-layer">Public GitHub URL</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         <form className="scan-form" onSubmit={handleSubmit}>
           <label className="path-input-wrap">
@@ -374,7 +465,7 @@ export default function App() {
           </button>
         </form>
 
-        {mode === 'local' && presets.length > 0 && (
+        {mode === 'local' && localScanEnabled && presets.length > 0 && (
           <PresetPills
             presets={presets}
             targetPath={targetPath}
@@ -385,13 +476,42 @@ export default function App() {
           />
         )}
 
-        {mode === 'github' && (
-          <p className="privacy-note">
-            Zero-retention check: public repositories are shallow-cloned into an isolated temp folder
-            and deleted immediately after the report is generated.
-          </p>
+        {(mode === 'github' || !localScanEnabled) && (
+          <>
+            <PresetPills
+              presets={PUBLIC_DEMO_REPOS}
+              targetPath={githubUrl.replace(/\.git$/i, '').replace(/\/+$/, '')}
+              onSelect={(url) => {
+                setGithubUrl(url);
+                runCurrentScan(url);
+              }}
+            />
+            <p className="privacy-note">
+              Zero-retention check: public repositories are shallow-cloned into an isolated temp
+              folder and deleted immediately after the report is generated.
+            </p>
+          </>
         )}
       </section>
+
+      {unlockedBannerKey && (
+        <div role="status" className="success-banner">
+          <div className="alert-left">
+            <CheckCircle2 size={17} strokeWidth={2} aria-hidden="true" />
+            <span>
+              Agency Audit Pass unlocked! Save your license key:{' '}
+              <code className="mono">{unlockedBannerKey}</code>
+            </span>
+          </div>
+          <button
+            type="button"
+            className="preset-pill"
+            onClick={() => setUnlockedBannerKey(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="alert-banner">
@@ -532,10 +652,83 @@ export default function App() {
         </div>
       </section>
 
+      <section className="value-grid" aria-label="What BloodScan checks">
+        <article className="value-card">
+          <div className="value-head">
+            <Link2Off size={16} strokeWidth={2} color="var(--blood)" aria-hidden="true" />
+            <h2>Broken Markdown Links</h2>
+          </div>
+          <p>
+            Resolves every relative path in README and docs before client handover so architecture
+            links and setup guides never 404.
+          </p>
+        </article>
+        <article className="value-card">
+          <div className="value-head">
+            <FileWarning size={16} strokeWidth={2} color="var(--amber)" aria-hidden="true" />
+            <h2>Buried Debt Inventory</h2>
+          </div>
+          <p>
+            Flags every <code>FIXME</code>, <code>HACK</code>, <code>XXX</code>,{' '}
+            <code>TODO</code>, and <code>shortcut:</code> marker with one-click copyable{' '}
+            <code>file:line</code> locations.
+          </p>
+        </article>
+        <article className="value-card">
+          <div className="value-head">
+            <ShieldCheck size={16} strokeWidth={2} color="var(--ok)" aria-hidden="true" />
+            <h2>Client Handover Reports</h2>
+          </div>
+          <p>
+            Turns raw scan metrics into a weighted A–F Health Score and print-ready HTML/PDF client
+            report without OAuth permissions or CI setup.
+          </p>
+        </article>
+      </section>
+
+      <footer className="site-footer">
+        <p className="footer-copy">
+          BloodScan runs stateless repository checks in milliseconds. Public GitHub scans store no
+          source code after completion.
+        </p>
+        <button
+          type="button"
+          className="link-btn"
+          aria-expanded={privacyOpen}
+          onClick={() => setPrivacyOpen((prev) => !prev)}
+        >
+          {privacyOpen ? 'Hide Privacy & Terms' : 'Privacy Policy & Terms'}
+        </button>
+      </footer>
+
+      {privacyOpen && (
+        <section className="privacy-panel" aria-label="Privacy policy and terms of use">
+          <h3>Zero-Retention Privacy Policy &amp; Terms</h3>
+          <p>
+            <strong>Repository data:</strong> Public GitHub repositories submitted via URL are
+            shallow-cloned (<code>--depth=1</code>) with symlinks disabled into an isolated temporary
+            directory and deleted immediately in a <code>finally</code> block when scanning finishes
+            (or times out). Recent public repo summaries may be cached briefly in memory (up to 10
+            minutes) solely to prevent duplicate cloning load.
+          </p>
+          <p>
+            <strong>Payments &amp; licenses:</strong> Agency Audit Pass payments ($49 one-time) are
+            processed directly by Stripe Checkout; BloodScan never receives or stores card numbers.
+            Your activated license key is stored only in your browser&apos;s local storage.
+          </p>
+        </section>
+      )}
+
       {exportOpen && report && (
         <ExportModal
           report={report}
           checkoutUrl={checkoutUrl}
+          stripeCheckoutEnabled={stripeCheckoutEnabled}
+          agencyUnlocked={agencyUnlocked}
+          onLicenseUnlocked={(key) => {
+            saveUnlockedLicense(key);
+            setUnlockedBannerKey(key);
+          }}
           onClose={() => setExportOpen(false)}
         />
       )}

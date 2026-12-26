@@ -61,5 +61,27 @@ describe('audit report builders', () => {
     expect(html).not.toContain('<img src=x onerror=alert(1)>');
     expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('BloodScan Free Preview');
+  });
+
+  it('caps free HTML previews at 15 rows and unlocks white-label exports with Agency Pass', () => {
+    const manyLinks = Array.from({ length: 20 }, (_, i) => ({
+      file: `docs/f-${i}.md`,
+      line: i + 1,
+      text: `Link ${i}`,
+      target: `./missing-${i}.md`,
+    }));
+    const largeReport: ScanReport = { ...riskyReport, broken_links: manyLinks };
+
+    const freeHtml = buildHtmlAuditReport(largeReport, 'Acme Client', { agencyPass: false });
+    expect(freeHtml).toContain('+ 5 more broken links omitted in Free Preview');
+    expect(freeHtml).not.toContain('Prepared for <strong>Acme Client</strong>');
+    expect(freeHtml).toContain('BloodScan Free Preview');
+
+    const proHtml = buildHtmlAuditReport(largeReport, 'Acme Client', { agencyPass: true });
+    expect(proHtml).not.toContain('omitted in Free Preview');
+    expect(proHtml).not.toContain('BloodScan Free Preview');
+    expect(proHtml).toContain('Prepared for <strong>Acme Client</strong>');
+    expect(proHtml).toContain('./missing-19.md');
   });
 });

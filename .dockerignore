@@ -1,0 +1,11 @@
+.git
+.agents
+.blood
+.DS_Store
+node_modules
+web/node_modules
+web/dist
+web/dist-server
+engine/target
+skills-lock.json
+*.log

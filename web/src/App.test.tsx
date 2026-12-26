@@ -264,4 +264,55 @@ describe('App', () => {
       expect(screen.queryByText(/Scanning repository files/i)).not.toBeInTheDocument();
     });
   });
+
+  it('defaults to public GitHub mode when localScanEnabled is false and unlocks Agency Pass via license key', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/config')) {
+        return new Response(
+          JSON.stringify({
+            localScanEnabled: false,
+            defaultMode: 'github',
+            defaultRoot: '',
+            allowRoot: '',
+            stripeCheckoutEnabled: true,
+            presets: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/scan-github')) {
+        return new Response(JSON.stringify(mockReport), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/license/verify')) {
+        return new Response(JSON.stringify({ valid: true, tier: 'agency' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    render(<App />);
+    expect(await screen.findByText('./missing-arch.md')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Local Folder/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Audit GitHub Repo/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Privacy Policy & Terms/i }));
+    expect(screen.getByText(/Zero-Retention Privacy Policy/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Export Audit Report/i }));
+    expect(screen.getByRole('button', { name: /Get Agency Pass/i })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Agency Pass license key/i), {
+      target: { value: 'BSPRO.demo.sig' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Unlock$/i }));
+
+    expect(await screen.findByText(/Agency Audit Pass Active/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Download White-Label HTML/i })).toBeInTheDocument();
+  });
 });

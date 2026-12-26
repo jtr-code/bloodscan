@@ -1,4 +1,4 @@
-import { Download, FileText, Lock, Printer, X } from 'lucide-react';
+import { CheckCircle2, Download, FileText, KeyRound, Lock, Printer, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   buildHtmlAuditReport,
@@ -10,6 +10,9 @@ import type { ScanReport } from '../types';
 interface ExportModalProps {
   report: ScanReport;
   checkoutUrl: string;
+  stripeCheckoutEnabled: boolean;
+  agencyUnlocked: boolean;
+  onLicenseUnlocked: (licenseKey: string) => void;
   onClose: () => void;
 }
 
@@ -39,8 +42,19 @@ async function closeTopLayer(dialog: HTMLDialogElement) {
   }
 }
 
-export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) {
+export function ExportModal({
+  report,
+  checkoutUrl,
+  stripeCheckoutEnabled,
+  agencyUnlocked,
+  onLicenseUnlocked,
+  onClose,
+}: ExportModalProps) {
   const [preparedFor, setPreparedFor] = useState('');
+  const [licenseInput, setLicenseInput] = useState('');
+  const [licenseError, setLicenseError] = useState<string | null>(null);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedOutsideRef = useRef(false);
   const titleId = useId();
@@ -51,6 +65,57 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
     if (!dialog) return;
     void closeTopLayer(dialog);
   };
+
+  async function handleStartCheckout() {
+    setCheckoutBusy(true);
+    setLicenseError(null);
+    try {
+      const res = await fetch('/api/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        setLicenseError(data.error ?? 'Unable to open Stripe Checkout.');
+        return;
+      }
+      window.location.assign(data.url);
+    } catch {
+      setLicenseError('Could not connect to Stripe Checkout.');
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }
+
+  async function handleVerifyLicense(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = licenseInput.trim();
+    if (!trimmed) {
+      setLicenseError('Paste your Agency Pass license key.');
+      return;
+    }
+    setVerifyBusy(true);
+    setLicenseError(null);
+    try {
+      const res = await fetch('/api/license/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ license: trimmed }),
+      });
+      const data = (await res.json()) as { valid?: boolean; error?: string };
+      if (!res.ok || !data.valid) {
+        setLicenseError(data.error ?? 'Invalid Agency Pass license key.');
+        return;
+      }
+      onLicenseUnlocked(trimmed);
+      setLicenseInput('');
+    } catch {
+      setLicenseError('Unable to verify license key.');
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -75,7 +140,6 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
     };
     dialog.addEventListener('cancel', onCancel);
 
-    // Fallback light-dismiss for browsers without native <dialog closedby="any"> (Safari).
     if ('closedBy' in HTMLDialogElement.prototype) {
       return () => {
         cancelled = true;
@@ -144,7 +208,9 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
 
         <div className="modal-body">
           <label className="field-label">
-            <span>Client or project label (optional)</span>
+            <span>
+              Client or project label {agencyUnlocked ? '(included on cover)' : '(Agency Pass)'}
+            </span>
             <input
               type="text"
               autoFocus
@@ -177,50 +243,96 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
               onClick={() =>
                 triggerDownload(
                   `bloodscan-audit-${safeSlug}.html`,
-                  buildHtmlAuditReport(report, preparedFor),
+                  buildHtmlAuditReport(report, preparedFor, { agencyPass: agencyUnlocked }),
                   'text/html;charset=utf-8',
                 )
               }
             >
               <Download size={14} strokeWidth={2} aria-hidden="true" />
-              <span>Download Client HTML / Print PDF</span>
+              <span>
+                {agencyUnlocked
+                  ? 'Download White-Label HTML / Print PDF'
+                  : 'Download Free Preview HTML'}
+              </span>
             </button>
           </div>
 
-          <div className="upgrade-box">
-            <div className="upgrade-head">
-              <Lock size={15} strokeWidth={2} color="var(--blood)" aria-hidden="true" />
-              <strong>Agency Audit Pass — $49 one-time</strong>
+          {agencyUnlocked ? (
+            <div className="upgrade-box upgrade-active">
+              <div className="upgrade-head">
+                <CheckCircle2 size={16} strokeWidth={2} color="var(--ok)" aria-hidden="true" />
+                <strong>Agency Audit Pass Active</strong>
+              </div>
+              <p className="upgrade-copy">
+                White-label client cover, unlimited findings rows, and unbranded Print-to-PDF export
+                are unlocked on this browser.
+              </p>
             </div>
-            <p className="upgrade-copy">
-              Removes BloodScan footer branding, adds custom client cover details, and supports
-              unlimited commercial handover audits.
-            </p>
-            <div className="upgrade-actions">
-              {checkoutUrl ? (
-                <a
-                  href={checkoutUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="scan-btn"
-                >
-                  <Printer size={14} strokeWidth={2} aria-hidden="true" />
-                  <span>Get Agency Pass ($49)</span>
-                </a>
-              ) : (
-                <span className="upgrade-hint">
-                  Set <code>BLOODSCAN_CHECKOUT_URL</code> to link your Stripe Checkout Session.
-                </span>
+          ) : (
+            <div className="upgrade-box">
+              <div className="upgrade-head">
+                <Lock size={15} strokeWidth={2} color="var(--blood)" aria-hidden="true" />
+                <strong>Agency Audit Pass — $49 one-time</strong>
+              </div>
+              <p className="upgrade-copy">
+                Removes BloodScan Free Preview branding &amp; 15-row cap, adds custom client cover
+                details, and unlocks unlimited commercial handover reports.
+              </p>
+              <div className="upgrade-actions">
+                {stripeCheckoutEnabled ? (
+                  <button
+                    type="button"
+                    className="scan-btn"
+                    onClick={() => void handleStartCheckout()}
+                    disabled={checkoutBusy}
+                  >
+                    <Printer size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>{checkoutBusy ? 'Redirecting…' : 'Get Agency Pass ($49)'}</span>
+                  </button>
+                ) : checkoutUrl ? (
+                  <a
+                    href={checkoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="scan-btn"
+                  >
+                    <Printer size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>Get Agency Pass ($49)</span>
+                  </a>
+                ) : (
+                  <span className="upgrade-hint">
+                    Set <code>STRIPE_SECRET_KEY</code> + <code>STRIPE_PRICE_ID</code> or{' '}
+                    <code>BLOODSCAN_CHECKOUT_URL</code> to enable live Checkout.
+                  </span>
+                )}
+                <button type="button" className="preset-pill" onClick={requestClose}>
+                  Continue with Free
+                </button>
+              </div>
+
+              <form className="license-form" onSubmit={(e) => void handleVerifyLicense(e)}>
+                <label className="license-label">
+                  <KeyRound size={13} strokeWidth={2} aria-hidden="true" />
+                  <input
+                    type="text"
+                    className="modal-input license-input"
+                    value={licenseInput}
+                    onChange={(e) => setLicenseInput(e.target.value)}
+                    placeholder="Have a BSPRO license key? Paste to unlock"
+                    aria-label="Agency Pass license key"
+                  />
+                </label>
+                <button type="submit" className="preset-pill" disabled={verifyBusy}>
+                  {verifyBusy ? 'Checking…' : 'Unlock'}
+                </button>
+              </form>
+              {licenseError && (
+                <p role="alert" className="license-error">
+                  {licenseError}
+                </p>
               )}
-              <button
-                type="button"
-                className="preset-pill"
-                onClick={requestClose}
-              >
-                Continue with Free
-              </button>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </dialog>

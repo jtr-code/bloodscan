@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { classifyGithubScanError, FixedWindowRateLimiter, parsePublicGithubUrl } from './githubScan';
+import {
+  classifyGithubScanError,
+  ConcurrencyGate,
+  FixedWindowRateLimiter,
+  parsePublicGithubUrl,
+  ReportCache,
+} from './githubScan';
 
 describe('parsePublicGithubUrl', () => {
   it('rejects empty, non-https, or non-github.com URLs', () => {
@@ -54,5 +60,34 @@ describe('classifyGithubScanError', () => {
     ).toBe(404);
     expect(classifyGithubScanError({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }).status).toBe(413);
     expect(classifyGithubScanError(new Error('unexpected')).status).toBe(502);
+  });
+});
+
+describe('ReportCache & ConcurrencyGate', () => {
+  it('caches values with TTL expiration and LRU eviction', () => {
+    let now = 1000;
+    const cache = new ReportCache<string>(2, 10_000, () => now);
+    cache.set('a/b', 'report-ab');
+    cache.set('c/d', 'report-cd');
+    expect(cache.get('a/b')).toBe('report-ab'); // refreshes a/b as MRU
+    cache.set('e/f', 'report-ef'); // evicts c/d
+    expect(cache.get('c/d')).toBeNull();
+    expect(cache.get('a/b')).toBe('report-ab');
+
+    now += 11_000;
+    expect(cache.get('a/b')).toBeNull();
+  });
+
+  it('caps concurrent clones and releases slots idempotently', () => {
+    const gate = new ConcurrencyGate(2);
+    const r1 = gate.tryAcquire();
+    const r2 = gate.tryAcquire();
+    expect(r1).not.toBeNull();
+    expect(r2).not.toBeNull();
+    expect(gate.tryAcquire()).toBeNull();
+
+    r1?.();
+    r1?.(); // idempotent double release
+    expect(gate.tryAcquire()).not.toBeNull();
   });
 });
