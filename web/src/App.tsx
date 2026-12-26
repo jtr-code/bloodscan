@@ -1,13 +1,33 @@
 import { AlertCircle, Download, FolderSearch, Globe, Loader2, Play, Search, X } from 'lucide-react';
-import { useDeferredValue, useEffect, useId, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
-import { FindingsTable, type ActiveTab } from './components/FindingsTable';
+import {
+  FindingsTable,
+  filterBrokenLinks,
+  filterDebtItems,
+  type ActiveTab,
+} from './components/FindingsTable';
 import { TelemetryStrip } from './components/TelemetryStrip';
 import { useSettleEffect, useSlidingIndicator } from './lib/motion';
 import type { ConfigPreset, ScanConfig, ScanReport } from './types';
 
 const DEBT_KINDS = ['ALL', 'TODO', 'FIXME', 'HACK', 'XXX', 'shortcut'];
 const TAB_ORDER: ActiveTab[] = ['links', 'debt', 'files'];
+
+function countFilteredMatches(
+  report: ScanReport | null,
+  tab: ActiveTab,
+  query: string,
+  debtKind: string,
+): number {
+  if (!report) return 0;
+  const q = query.trim().toLowerCase();
+  if (tab === 'links') return filterBrokenLinks(report.broken_links, q).length;
+  if (tab === 'debt') return filterDebtItems(report.debt_items, q, debtKind).length;
+  return q
+    ? report.largest_files.filter((f) => f.path.toLowerCase().includes(q)).length
+    : report.largest_files.length;
+}
 
 type ScanSourceMode = 'local' | 'github';
 
@@ -85,10 +105,14 @@ export default function App() {
   });
   const resultsKey = `${tab}:${deferredQuery}:${debtKind}:${report?.root ?? ''}:${report?.duration_ms ?? 0}`;
   const isFilterOnly = deferredQuery !== '' || debtKind !== 'ALL';
+  const matchCount = useMemo(
+    () => (query.trim() ? countFilteredMatches(report, tab, deferredQuery, debtKind) : null),
+    [report, tab, query, deferredQuery, debtKind],
+  );
   const tabPanelRef = useSettleEffect(resultsKey, {
-    y: isFilterOnly ? 0 : 4,
-    duration: isFilterOnly ? 140 : 180,
-    startOpacity: isFilterOnly ? 0.72 : 0.2,
+    y: isFilterOnly ? 3 : 5,
+    duration: isFilterOnly ? 180 : 200,
+    startOpacity: isFilterOnly ? 0.35 : 0.2,
     skip: lastNavKeyboardRef.current,
   });
 
@@ -414,6 +438,11 @@ export default function App() {
                 placeholder="Filter findings…"
                 aria-label="Filter findings"
               />
+              {matchCount !== null && (
+                <span className="search-count nums" aria-live="polite">
+                  {matchCount.toLocaleString()}
+                </span>
+              )}
               {query && (
                 <button
                   type="button"

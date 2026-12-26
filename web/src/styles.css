@@ -592,8 +592,8 @@ input {
 }
 
 .search-wrap:focus-within {
-  border-color: var(--ink-primary);
-  box-shadow: 0 0 0 3px rgba(20, 20, 19, 0.08);
+  border-color: var(--blood);
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.1);
 }
 
 .search-input {
@@ -607,6 +607,29 @@ input {
 .search-input::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
+}
+
+.search-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+
+@starting-style {
+  .search-count {
+    opacity: 0;
+    transform: scale(0.85);
+  }
 }
 
 .search-clear {
@@ -1270,6 +1293,7 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   .privacy-note,
   .bar-fill,
   .alert-banner,
+  .search-count,
   .search-clear,
   .scan-live-banner,
   .empty-state,
@@ -1283,6 +1307,7 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
   .presets-row,
   .privacy-note,
   .alert-banner,
+  .search-count,
   .search-clear,
   .scan-live-banner,
   .empty-state,
@@ -1295,6 +1320,7 @@ dialog.modal-dialog[data-open="true"]:not([data-closing])::backdrop {
     .presets-row,
     .privacy-note,
     .alert-banner,
+    .search-count,
     .search-clear,
     .scan-live-banner,
     .empty-state {

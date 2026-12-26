@@ -91,7 +91,7 @@ function PaginationBar({
   );
 }
 
-function filterBrokenLinks(items: BrokenLink[], q: string): BrokenLink[] {
+export function filterBrokenLinks(items: BrokenLink[], q: string): BrokenLink[] {
   if (!q) return items;
   return items.filter(
     (item) =>
@@ -101,7 +101,7 @@ function filterBrokenLinks(items: BrokenLink[], q: string): BrokenLink[] {
   );
 }
 
-function filterDebtItems(items: DebtItem[], q: string, kind: string): DebtItem[] {
+export function filterDebtItems(items: DebtItem[], q: string, kind: string): DebtItem[] {
   return items.filter((item) => {
     if (kind !== 'ALL' && item.kind !== kind) return false;
     if (!q) return true;
