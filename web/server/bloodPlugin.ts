@@ -20,6 +20,7 @@ import {
   createFulfilledSessionStore,
   createStripeClient,
   processStripeWebhook,
+  retrieveAndValidateAgencySession,
   signAgencyLicense,
   verifyAgencyLicense,
 } from './stripeLicense';
@@ -30,6 +31,7 @@ const MAX_WEBHOOK_BYTES = 128 * 1024;
 const SCAN_TIMEOUT_MS = 15_000;
 const SCAN_MAX_BUFFER = 5 * 1024 * 1024;
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const MAX_CONCURRENT_CLONES = 2;
 
 function logEvent(
@@ -99,16 +101,36 @@ function isJsonContentType(req: IncomingMessage): boolean {
 
 function getClientIp(req: IncomingMessage, trustProxy: boolean): string {
   if (trustProxy) {
+    for (const hdr of ['fly-client-ip', 'cf-connecting-ip'] as const) {
+      const val = req.headers[hdr];
+      if (typeof val === 'string' && val.trim()) return val.trim();
+    }
     const xff = req.headers['x-forwarded-for'];
     if (typeof xff === 'string') {
-      const first = xff.split(',')[0]?.trim();
-      if (first) return first;
+      const hops = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      // Rightmost hop is appended by the immediate trusted proxy and cannot be spoofed by clients.
+      const last = hops[hops.length - 1];
+      if (last) return last;
     }
   }
   return req.socket?.remoteAddress ?? 'local';
 }
 
-function getRequestOrigin(req: IncomingMessage, trustProxy: boolean): string | null {
+function resolveCheckoutOrigin(
+  req: IncomingMessage,
+  trustProxy: boolean,
+  publicUrl?: string,
+): string | null {
+  if (publicUrl) {
+    try {
+      const u = new URL(publicUrl);
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        return u.origin;
+      }
+    } catch {
+      return null;
+    }
+  }
   const host = req.headers.host;
   if (!host || /[\s/\\@]/.test(host)) return null;
   let proto = 'http';
@@ -164,6 +186,7 @@ export interface ApiHandlerOptions {
   bloodBin: string;
   enableLocalScan?: boolean;
   trustProxy?: boolean;
+  publicUrl?: string;
   checkoutUrl?: string;
   stripeSecretKey?: string;
   stripePriceId?: string;
@@ -174,19 +197,71 @@ export interface ApiHandlerOptions {
 export function createApiHandlers(opts: ApiHandlerOptions) {
   const enableLocalScan = opts.enableLocalScan ?? true;
   const trustProxy = opts.trustProxy ?? false;
-  const githubLimiter = new FixedWindowRateLimiter(10, 5 * 60 * 1000);
-  const githubCache = new ReportCache<Record<string, unknown>>(50, CACHE_TTL_MS);
+  const apiLimiter = new FixedWindowRateLimiter(120, 60 * 1000);
+  const cloneLimiter = new FixedWindowRateLimiter(10, 5 * 60 * 1000);
+  const billingLimiter = new FixedWindowRateLimiter(20, 5 * 60 * 1000);
+  const githubCache = new ReportCache<Record<string, unknown>>(50, CACHE_TTL_MS, CACHE_MAX_BYTES);
+  const inflightGithubScans = new Map<string, Promise<Record<string, unknown>>>();
   const cloneGate = new ConcurrencyGate(MAX_CONCURRENT_CLONES);
   const paidSessions = createFulfilledSessionStore();
   const stripe = opts.stripeSecretKey ? createStripeClient(opts.stripeSecretKey) : null;
+  let cachedEngineHealth: { mtimeMs: number; checkedAt: number; ok: boolean } | null = null;
 
-  function handleHealth(req: IncomingMessage, res: ServerResponse): void {
+  async function isEngineExecutable(): Promise<boolean> {
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(opts.bloodBin);
+    } catch {
+      return false;
+    }
+    const now = Date.now();
+    if (
+      cachedEngineHealth &&
+      cachedEngineHealth.mtimeMs === st.mtimeMs &&
+      now - cachedEngineHealth.checkedAt < 30_000
+    ) {
+      return cachedEngineHealth.ok;
+    }
+
+    let ok = true;
+    try {
+      fs.accessSync(opts.bloodBin, fs.constants.X_OK);
+      await execFileAsync(opts.bloodBin, [path.join(os.tmpdir(), 'bloodscan-nonexistent-probe')], {
+        timeout: 2_000,
+      });
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      // Exit status >= 1 is valid binary execution on missing path; ENOENT/ENOEXEC/EACCES is broken.
+      if (code === 'ENOENT' || code === 'ENOEXEC' || code === 'EACCES') {
+        ok = false;
+      }
+    }
+    cachedEngineHealth = { mtimeMs: st.mtimeMs, checkedAt: now, ok };
+    return ok;
+  }
+
+  function enforceRateLimit(
+    limiter: FixedWindowRateLimiter,
+    req: IncomingMessage,
+    res: ServerResponse,
+    requestId: string,
+  ): boolean {
+    const rate = limiter.check(getClientIp(req, trustProxy));
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      sendJson(res, 429, { error: `Rate limit exceeded. Try again in ${rate.retryAfterSec}s.` }, requestId);
+      return false;
+    }
+    return true;
+  }
+
+  async function handleHealth(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const requestId = crypto.randomUUID();
     if (req.method !== 'GET') {
       sendJson(res, 405, { error: 'Method not allowed.' }, requestId);
       return;
     }
-    const engineReady = fs.existsSync(opts.bloodBin);
+    const engineReady = await isEngineExecutable();
     sendJson(
       res,
       engineReady ? 200 : 503,
@@ -329,6 +404,8 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
     const body = await preflightPost(req, res, requestId);
     if (!body) return;
 
+    if (!enforceRateLimit(apiLimiter, req, res, requestId)) return;
+
     if (!fs.existsSync(opts.bloodBin)) {
       sendJson(
         res,
@@ -338,14 +415,6 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
         },
         requestId,
       );
-      return;
-    }
-
-    const ip = getClientIp(req, trustProxy);
-    const rate = githubLimiter.check(ip);
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSec));
-      sendJson(res, 429, { error: `Rate limit exceeded. Try again in ${rate.retryAfterSec}s.` }, requestId);
       return;
     }
 
@@ -366,32 +435,41 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       return;
     }
 
-    const releaseGate = cloneGate.tryAcquire();
-    if (!releaseGate) {
-      res.setHeader('Retry-After', '5');
-      sendJson(
-        res,
-        503,
-        { error: 'Scanner is busy with other repositories. Please retry in a few seconds.' },
-        requestId,
-      );
-      return;
-    }
+    let pendingScan = inflightGithubScans.get(parsed.slug);
+    if (!pendingScan) {
+      if (!enforceRateLimit(cloneLimiter, req, res, requestId)) return;
 
-    const ac = new AbortController();
-    const onClose = () => {
-      if (!res.writableEnded) ac.abort();
-    };
-    res.on('close', onClose);
+      const releaseGate = cloneGate.tryAcquire();
+      if (!releaseGate) {
+        res.setHeader('Retry-After', '5');
+        sendJson(
+          res,
+          503,
+          { error: 'Scanner is busy with other repositories. Please retry in a few seconds.' },
+          requestId,
+        );
+        return;
+      }
 
-    try {
-      const report = await scanPublicGithubRepo({
+      pendingScan = scanPublicGithubRepo({
         cloneUrl: parsed.cloneUrl,
         slug: parsed.slug,
         bloodBin: opts.bloodBin,
-        signal: ac.signal,
-      });
-      githubCache.set(parsed.slug, report);
+      })
+        .then((report) => {
+          githubCache.set(parsed.slug, report);
+          return report;
+        })
+        .finally(() => {
+          inflightGithubScans.delete(parsed.slug);
+          releaseGate();
+        });
+
+      inflightGithubScans.set(parsed.slug, pendingScan);
+    }
+
+    try {
+      const report = await pendingScan;
       if (!res.writableEnded) {
         logEvent('info', 'github_scan_complete', {
           requestId,
@@ -401,9 +479,6 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
         sendJson(res, 200, report, requestId);
       }
     } catch (err) {
-      if ((err as { name?: string }).name === 'AbortError' || ac.signal.aborted) {
-        return;
-      }
       const classified = classifyGithubScanError(err);
       logEvent('warn', 'github_scan_failed', {
         requestId,
@@ -414,9 +489,6 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       if (!res.writableEnded) {
         sendJson(res, classified.status, { error: classified.message }, requestId);
       }
-    } finally {
-      releaseGate();
-      res.off('close', onClose);
     }
   }
 
@@ -424,15 +496,16 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
     const requestId = crypto.randomUUID();
     const body = await preflightPost(req, res, requestId);
     if (!body) return;
+    if (!enforceRateLimit(billingLimiter, req, res, requestId)) return;
 
     if (!stripe || !opts.stripePriceId) {
       sendJson(res, 501, { error: 'Stripe Checkout is not configured on this server.' }, requestId);
       return;
     }
 
-    const originUrl = getRequestOrigin(req, trustProxy);
+    const originUrl = resolveCheckoutOrigin(req, trustProxy, opts.publicUrl);
     if (!originUrl) {
-      sendJson(res, 400, { error: 'Missing valid Host header.' }, requestId);
+      sendJson(res, 400, { error: 'Missing valid PUBLIC_URL or Host configuration.' }, requestId);
       return;
     }
 
@@ -444,14 +517,9 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       });
       logEvent('info', 'checkout_session_created', { requestId, sessionId: session.id });
       sendJson(res, 200, { url: session.url, sessionId: session.id }, requestId);
-    } catch (err) {
+    } catch {
       logEvent('error', 'checkout_session_failed', { requestId });
-      sendJson(
-        res,
-        502,
-        { error: err instanceof Error ? err.message : 'Unable to initialize Stripe Checkout.' },
-        requestId,
-      );
+      sendJson(res, 502, { error: 'Unable to initialize Stripe Checkout.' }, requestId);
     }
   }
 
@@ -465,6 +533,8 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       sendJson(res, 405, { error: 'Method not allowed.' }, requestId);
       return;
     }
+    if (!enforceRateLimit(billingLimiter, req, res, requestId)) return;
+
     if (!stripe || !opts.licenseSecret) {
       sendJson(res, 501, { error: 'Stripe fulfillment is not configured.' }, requestId);
       return;
@@ -481,12 +551,16 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
 
     try {
       if (!paidSessions.hasPaid(sessionId)) {
-        const session = await stripe.checkout.sessions.retrieve(sessionId);
-        if (session.payment_status !== 'paid') {
-          sendJson(res, 202, { unlocked: false, paymentStatus: session.payment_status }, requestId);
+        const result = await retrieveAndValidateAgencySession(stripe, sessionId, opts.stripePriceId);
+        if (result.status === 'pending') {
+          sendJson(res, 202, { unlocked: false, paymentStatus: result.session.payment_status }, requestId);
           return;
         }
-        paidSessions.markPaid(session.id);
+        if (result.status === 'invalid') {
+          sendJson(res, 403, { unlocked: false, error: 'Checkout session is not a valid Agency Pass purchase.' }, requestId);
+          return;
+        }
+        paidSessions.markPaid(result.session.id);
       }
       const license = signAgencyLicense(sessionId, opts.licenseSecret);
       sendJson(res, 200, { unlocked: true, license }, requestId);
@@ -538,6 +612,7 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
     const requestId = crypto.randomUUID();
     const body = await preflightPost(req, res, requestId);
     if (!body) return;
+    if (!enforceRateLimit(billingLimiter, req, res, requestId)) return;
 
     if (!opts.licenseSecret) {
       sendJson(res, 501, { valid: false, error: 'License verification is not configured.' }, requestId);
@@ -586,6 +661,7 @@ export function buildEnvApiOptions(defaults: { repoRoot: string; enableLocalDefa
     bloodBin,
     enableLocalScan,
     trustProxy: process.env.BLOODSCAN_TRUST_PROXY === '1',
+    publicUrl: process.env.PUBLIC_URL ?? '',
     checkoutUrl: process.env.BLOODSCAN_CHECKOUT_URL ?? '',
     stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',
     stripePriceId: process.env.STRIPE_PRICE_ID ?? '',
@@ -603,7 +679,9 @@ export function bloodScanPlugin(): Plugin {
   const register = (
     middlewares: { use: (route: string, handler: (req: IncomingMessage, res: ServerResponse) => void) => void },
   ) => {
-    middlewares.use('/api/health', handlers.handleHealth);
+    middlewares.use('/api/health', (req, res) => {
+      void handlers.handleHealth(req, res);
+    });
     middlewares.use('/api/config', handlers.handleConfig);
     middlewares.use('/api/scan-github', (req, res) => {
       void handlers.handleGithubScan(req, res);

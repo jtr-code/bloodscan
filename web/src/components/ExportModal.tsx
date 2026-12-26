@@ -301,8 +301,7 @@ export function ExportModal({
                   </a>
                 ) : (
                   <span className="upgrade-hint">
-                    Set <code>STRIPE_SECRET_KEY</code> + <code>STRIPE_PRICE_ID</code> or{' '}
-                    <code>BLOODSCAN_CHECKOUT_URL</code> to enable live Checkout.
+                    Online Agency Pass checkout is not enabled on this host.
                   </span>
                 )}
                 <button type="button" className="preset-pill" onClick={requestClose}>

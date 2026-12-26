@@ -70,3 +70,38 @@ test "flags links escaping repo_root even if target exists outside repo" {
         assert broken[0].target == "../../outside/secret.txt"
     }
 }
+
+test "handles mismatched fences, uppercase schemes, .md omission, spaces, and site-root routes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo/guide")?
+        std.sys.write_text("/repo/guide/intro.md", "# intro")?
+        std.sys.write_text("/repo/guide/index.md", "# guide index")?
+        std.sys.write_text("/repo/my file (v1).md", "# space")?
+
+        let content = """
+```md
+~~~sh
+[InsideMismatchFence](nope.md)
+```
+[Uppercase](HTTPS://EXAMPLE.COM/docs)
+[DocWithoutExt](guide/intro)
+[DirIndex](guide/)
+[SiteRoot](/blog/release)
+[WithSpace](my%20file%20(v1).md)
+[RealBroken](missing-after-fence.md)
+"""
+        let broken = scan_markdown_file("/repo", "README.md", content)
+        assert broken.len() == 1
+        assert broken[0].target == "missing-after-fence.md"
+    }
+}
+
+test "extract_links handles thousands of unclosed brackets in linear time" {
+    let bad_line = "[[[[[[[[[["
+    for _ in 0..10 {
+        let copy = bad_line.clone()
+        bad_line.push(copy)
+    }
+    let links = extract_links(bad_line)
+    assert links.len() == 0
+}

@@ -9,3 +9,7 @@ web/dist-server
 engine/target
 skills-lock.json
 *.log
+**/.env
+**/.env.*
+**/.blood
+engine/bloodscan

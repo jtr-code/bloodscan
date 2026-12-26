@@ -6,15 +6,60 @@ pub struct ExtractedLink {
     pub target: str,
 }
 
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+priv fn starts_with_ci(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        if ascii_lower_byte(s.byte(i)) != prefix.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
 priv fn is_external_or_anchor(raw: str) -> bool {
     raw.is_empty()
         || raw.starts_with("#")
-        || raw.starts_with("http://")
-        || raw.starts_with("https://")
-        || raw.starts_with("mailto:")
-        || raw.starts_with("tel:")
-        || raw.starts_with("data:")
-        || raw.starts_with("javascript:")
+        || starts_with_ci(raw, "http://")
+        || starts_with_ci(raw, "https://")
+        || starts_with_ci(raw, "mailto:")
+        || starts_with_ci(raw, "tel:")
+        || starts_with_ci(raw, "data:")
+        || starts_with_ci(raw, "javascript:")
+}
+
+priv fn decode_percent_spaces(raw: str) -> str {
+    let n = raw.len()
+    let has_pct = for idx in 0..n {
+        if raw.byte(idx) == 37 {
+            break true
+        }
+    } else {
+        false
+    }
+    if !has_pct { return raw.clone() }
+    let out = ""
+    let seg: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        if i + 2 < n && raw.byte(i) == 37 && raw.byte(i + 1) == 50 && raw.byte(i + 2) == 48 {
+            if i > seg {
+                out.push(raw[seg..i].clone())
+            }
+            out.push(" ")
+            i += 3
+            seg = i
+        } else {
+            i += 1
+        }
+    }
+    if seg < n {
+        out.push(raw[seg..n].clone())
+    }
+    out
 }
 
 priv fn clean_raw_target(raw: str) -> str {
@@ -102,7 +147,7 @@ priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
             j += 1
         }
         let .Some(cb) = close_bracket else {
-            i += 1
+            i = j
             continue
         }
         if cb + 1 >= n || line.byte(cb + 1) != 40 {
@@ -110,17 +155,23 @@ priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
             continue
         }
         let close_paren: Option<u64> = .None
+        let depth: u64 = 1
         let k = cb + 2
         while k < n {
-            if line.byte(k) == 41 {
-                close_paren = .Some(k)
-                break
+            let bk = line.byte(k)
+            if bk == 40 {
+                depth += 1
+            } else if bk == 41 {
+                depth -= 1
+                if depth == 0 {
+                    close_paren = .Some(k)
+                    break
+                }
             }
             k += 1
         }
         let .Some(cp) = close_paren else {
-            i = cb + 2
-            continue
+            break
         }
         let text = line[(i + 1)..cb].trim().clone()
         let raw_target = line[(cb + 2)..cp].clone()
@@ -135,16 +186,21 @@ priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
 pub fn extract_links(content: str) -> Vec<ExtractedLink> {
     let out: Vec<ExtractedLink> = []
     let lines = content.lines()
-    let in_fence = false
+    let fence: u8 = 0
     let line_no: u64 = 0
     for line in lines {
         line_no += 1
         let trimmed = line.trim()
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence
+            let c = trimmed.byte(0)
+            if fence == 0 {
+                fence = c
+            } else if fence == c {
+                fence = 0
+            }
             continue
         }
-        if in_fence { continue }
+        if fence != 0 { continue }
         parse_line_links(line_no, line, mut out)
     }
     out
@@ -158,6 +214,11 @@ priv fn is_within_root(norm_root: str, resolved: str) -> bool {
         return resolved.starts_with("/")
     }
     resolved.starts_with("${norm_root}/")
+}
+
+priv fn file_exists_nosymlink(candidate: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(candidate) catch { std.sys.IoError { .. } => return false }
+    !(st.kind is .Symlink)
 }
 
 pub fn scan_markdown_file(
@@ -174,27 +235,18 @@ pub fn scan_markdown_file(
     let base_dir = std.path.parent(full_file) catch { NotFound { .. } => norm_root.clone() }
 
     for link in links {
-        let fs_rel = strip_query_and_fragment(link.target)
-        if fs_rel.is_empty() { continue }
-        let raw_resolved = if fs_rel.starts_with("/") {
-            std.path.join(norm_root, fs_rel[1..fs_rel.len()].clone())
-        } else {
-            std.path.join(base_dir, fs_rel)
-        }
+        let stripped = strip_query_and_fragment(link.target)
+        let fs_rel = decode_percent_spaces(stripped)
+        if fs_rel.is_empty() || fs_rel.starts_with("/") { continue }
+
+        let raw_resolved = std.path.join(base_dir, fs_rel)
         let resolved = std.path.normalize(raw_resolved)
         let ok = if !is_within_root(norm_root, resolved) {
             false
         } else {
-            let st = std.sys.Fs.lstat(resolved) catch { std.sys.IoError { .. } => {
-                broken.push(bloodscan.types.BrokenLink {
-                    file: rel_file.clone(),
-                    line: link.line,
-                    text: link.text,
-                    target: link.target,
-                })
-                continue
-            } }
-            !(st.kind is .Symlink)
+            file_exists_nosymlink(resolved)
+                || file_exists_nosymlink("${resolved}.md")
+                || file_exists_nosymlink("${resolved}/index.md")
         }
         if !ok {
             broken.push(bloodscan.types.BrokenLink {

@@ -35,12 +35,21 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function escapeMdCell(text: string): string {
+  return text
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\|/g, '\\|')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/`/g, "'");
+}
+
 export function buildMarkdownReport(report: ScanReport): string {
   const health = computeHealthScore(report);
   const lines: string[] = [
     '# BloodScan Audit Report',
     '',
-    `- **Target:** \`${report.root}\``,
+    `- **Target:** \`${escapeMdCell(report.root)}\``,
     `- **Health Score:** **${health.score}/100 (Grade ${health.grade})**`,
     `- **Files Scanned:** ${report.total_files} (${report.total_lines.toLocaleString()} lines, ${report.skipped_files} skipped)`,
     `- **Broken Markdown Links:** ${report.broken_links.length}`,
@@ -52,7 +61,9 @@ export function buildMarkdownReport(report: ScanReport): string {
   if (report.broken_links.length > 0) {
     lines.push('## Broken Markdown Links', '', '| File | Line | Text | Target |', '|---|---:|---|---|');
     for (const b of report.broken_links) {
-      lines.push(`| \`${b.file}\` | ${b.line} | ${b.text || '—'} | \`${b.target}\` |`);
+      lines.push(
+        `| \`${escapeMdCell(b.file)}\` | ${b.line} | ${escapeMdCell(b.text) || '—'} | \`${escapeMdCell(b.target)}\` |`,
+      );
     }
     lines.push('');
   }
@@ -60,14 +71,16 @@ export function buildMarkdownReport(report: ScanReport): string {
   if (report.debt_items.length > 0) {
     lines.push('## Tech Debt Markers', '', '| File | Line | Kind | Snippet |', '|---|---:|---|---|');
     for (const d of report.debt_items) {
-      lines.push(`| \`${d.file}\` | ${d.line} | ${d.kind} | \`${d.text.replace(/`/g, "'")}\` |`);
+      lines.push(
+        `| \`${escapeMdCell(d.file)}\` | ${d.line} | ${escapeMdCell(d.kind)} | \`${escapeMdCell(d.text)}\` |`,
+      );
     }
     lines.push('');
   }
 
   lines.push('## Largest Files', '', '| Path | Ext | Lines |', '|---|---|---:|');
   for (const f of report.largest_files) {
-    lines.push(`| \`${f.path}\` | ${f.ext} | ${f.lines.toLocaleString()} |`);
+    lines.push(`| \`${escapeMdCell(f.path)}\` | ${escapeMdCell(f.ext)} | ${f.lines.toLocaleString()} |`);
   }
 
   return lines.join('\n');
@@ -138,7 +151,11 @@ export function buildHtmlAuditReport(
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>BloodScan Audit — ${escapeHtml(report.root)}</title>
+<title>${
+    agencyPass
+      ? `Handover Audit — ${escapeHtml(preparedFor.trim() || report.root)}`
+      : `BloodScan Audit — ${escapeHtml(report.root)}`
+  }</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #141413; max-width: 920px; margin: 40px auto; padding: 0 24px; line-height: 1.5; }
   h1 { margin: 0 0 4px; font-size: 24px; }

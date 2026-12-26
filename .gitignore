@@ -10,3 +10,6 @@ engine/bloodscan
 engine/target/
 *.log
 *.tsbuildinfo
+.env
+.env.*
+!.env.example

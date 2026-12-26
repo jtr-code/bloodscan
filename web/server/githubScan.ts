@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 
-const execFileAsync = promisify(execFile);
 const SLUG_SEGMENT = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$/;
 
 export type GithubUrlResult =
@@ -42,10 +40,10 @@ export function parsePublicGithubUrl(raw: unknown): GithubUrlResult {
     return { ok: false, error: 'Invalid GitHub owner or repository name.' };
   }
 
-  const slug = `${owner}/${repo}`;
+  const slug = `${owner}/${repo}`.toLowerCase();
   return {
     ok: true,
-    cloneUrl: `https://github.com/${slug}.git`,
+    cloneUrl: `https://github.com/${owner}/${repo}.git`,
     slug,
   };
 }
@@ -84,11 +82,13 @@ export class FixedWindowRateLimiter {
 }
 
 export class ReportCache<T> {
-  private readonly store = new Map<string, { value: T; expiresAt: number }>();
+  private readonly store = new Map<string, { value: T; bytes: number; expiresAt: number }>();
+  private totalBytes = 0;
 
   constructor(
     private readonly maxEntries: number,
     private readonly ttlMs: number,
+    private readonly maxTotalBytes = 32 * 1024 * 1024,
     private readonly now: () => number = () => Date.now(),
   ) {}
 
@@ -96,6 +96,7 @@ export class ReportCache<T> {
     const entry = this.store.get(key);
     if (!entry) return null;
     if (entry.expiresAt <= this.now()) {
+      this.totalBytes = Math.max(0, this.totalBytes - entry.bytes);
       this.store.delete(key);
       return null;
     }
@@ -104,14 +105,29 @@ export class ReportCache<T> {
     return entry.value;
   }
 
-  set(key: string, value: T): void {
-    if (this.store.has(key)) {
+  set(key: string, value: T, sizeBytes?: number): void {
+    const bytes = sizeBytes ?? Buffer.byteLength(JSON.stringify(value), 'utf8');
+    if (bytes > this.maxTotalBytes) return;
+
+    const existing = this.store.get(key);
+    if (existing) {
+      this.totalBytes = Math.max(0, this.totalBytes - existing.bytes);
       this.store.delete(key);
-    } else if (this.store.size >= this.maxEntries) {
-      const oldest = this.store.keys().next().value;
-      if (oldest !== undefined) this.store.delete(oldest);
     }
-    this.store.set(key, { value, expiresAt: this.now() + this.ttlMs });
+
+    while (
+      this.store.size > 0 &&
+      (this.store.size >= this.maxEntries || this.totalBytes + bytes > this.maxTotalBytes)
+    ) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.store.get(oldestKey);
+      if (oldest) this.totalBytes = Math.max(0, this.totalBytes - oldest.bytes);
+      this.store.delete(oldestKey);
+    }
+
+    this.store.set(key, { value, bytes, expiresAt: this.now() + this.ttlMs });
+    this.totalBytes += bytes;
   }
 }
 
@@ -132,14 +148,187 @@ export class ConcurrencyGate {
   }
 }
 
-const CLONE_TIMEOUT_MS = 90_000;
+const CLONE_TIMEOUT_MS = 60_000;
 const GITHUB_SCAN_TIMEOUT_MS = 30_000;
 const GITHUB_SCAN_MAX_BUFFER = 15 * 1024 * 1024;
+const MAX_CLONE_CHECKOUT_BYTES = 150 * 1024 * 1024;
+const MAX_CLONE_FILES = 25_000;
+
+export function cleanupStaleTempDirs(maxAgeMs = 120_000, baseDir = os.tmpdir()): number {
+  let removed = 0;
+  try {
+    const now = Date.now();
+    for (const name of fs.readdirSync(baseDir)) {
+      if (!name.startsWith('bloodscan-gh-')) continue;
+      const full = path.join(baseDir, name);
+      try {
+        const st = fs.lstatSync(full);
+        if (st.isDirectory() && now - st.mtimeMs > maxAgeMs) {
+          fs.rmSync(full, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // Ignore concurrent cleanup races.
+      }
+    }
+  } catch {
+    // Ignore unwritable temp enumeration errors cleanly.
+  }
+  return removed;
+}
+
+function measureDirWithinQuota(rootDir: string, maxBytes: number, maxFiles: number): { bytes: number; files: number } {
+  let bytes = 0;
+  let files = 0;
+  const stack = [rootDir];
+
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name === '.git' || entry.isSymbolicLink()) continue;
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (entry.isFile()) {
+        files += 1;
+        if (files > maxFiles) {
+          throw Object.assign(new Error('Repository exceeds maximum file count limit.'), {
+            code: 'REPO_QUOTA_EXCEEDED',
+          });
+        }
+        try {
+          bytes += fs.lstatSync(full).size;
+        } catch {
+          continue;
+        }
+        if (bytes > maxBytes) {
+          throw Object.assign(new Error('Repository checkout exceeds maximum size limit.'), {
+            code: 'REPO_QUOTA_EXCEEDED',
+          });
+        }
+      }
+    }
+  }
+  return { bytes, files };
+}
+
+function execDetachedGroup(
+  cmd: string,
+  args: string[],
+  opts: {
+    timeoutMs: number;
+    maxBuffer: number;
+    signal?: AbortSignal;
+    env?: NodeJS.ProcessEnv;
+  },
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: opts.env,
+    });
+
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    let outLen = 0;
+    let errLen = 0;
+    let settled = false;
+
+    const killGroup = () => {
+      if (!child.pid) return;
+      try {
+        if (process.platform !== 'win32') {
+          process.kill(-child.pid, 'SIGKILL');
+        } else {
+          child.kill('SIGKILL');
+        }
+      } catch {
+        // Process already exited.
+      }
+    };
+
+    const failWith = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    };
+
+    const timer = setTimeout(() => {
+      killGroup();
+      failWith(Object.assign(new Error('Command timed out.'), { killed: true, code: 'ETIMEDOUT' }));
+    }, opts.timeoutMs);
+
+    const onAbort = () => {
+      killGroup();
+      failWith(Object.assign(new Error('Operation aborted.'), { name: 'AbortError' }));
+    };
+
+    if (opts.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      outLen += chunk.length;
+      if (outLen > opts.maxBuffer) {
+        killGroup();
+        failWith(
+          Object.assign(new Error('Output exceeded maxBuffer.'), {
+            code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+          }),
+        );
+        return;
+      }
+      outChunks.push(chunk);
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      errLen += chunk.length;
+      if (errLen <= 256 * 1024) {
+        errChunks.push(chunk);
+      }
+    });
+
+    child.on('error', (err) => {
+      killGroup();
+      failWith(err);
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
+      const stdout = Buffer.concat(outChunks).toString('utf8');
+      const stderr = Buffer.concat(errChunks).toString('utf8');
+      if (code !== 0) {
+        reject(Object.assign(new Error(`Exited with code ${code}`), { code, stderr }));
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
 
 export function classifyGithubScanError(err: unknown): { status: number; message: string } {
-  const e = (err ?? {}) as { killed?: boolean; code?: string; stderr?: string };
-  if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-    return { status: 413, message: 'Scan output exceeded the 15 MiB size limit.' };
+  const e = (err ?? {}) as { killed?: boolean; code?: string | number; stderr?: string; message?: string };
+  if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' || e.code === 'REPO_QUOTA_EXCEEDED') {
+    return {
+      status: 413,
+      message: e.code === 'REPO_QUOTA_EXCEEDED'
+        ? (e.message ?? 'Repository exceeded the 150 MiB / 25,000-file safety limit.')
+        : 'Scan output exceeded the 15 MiB size limit.',
+    };
   }
   if (e.killed || e.code === 'ETIMEDOUT') {
     return { status: 504, message: 'Repository clone or scan timed out.' };
@@ -159,18 +348,19 @@ export async function scanPublicGithubRepo(opts: {
   cloneUrl: string;
   slug: string;
   bloodBin: string;
-  signal: AbortSignal;
+  signal?: AbortSignal;
 }): Promise<Record<string, unknown>> {
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodscan-gh-'));
   const cloneDir = path.join(tmpBase, 'repo');
 
   try {
-    await execFileAsync(
+    await execDetachedGroup(
       'git',
       [
         'clone',
         '--depth=1',
         '--single-branch',
+        '--filter=blob:limit=5m',
         '--config',
         'core.symlinks=false',
         '--',
@@ -178,15 +368,23 @@ export async function scanPublicGithubRepo(opts: {
         cloneDir,
       ],
       {
-        timeout: CLONE_TIMEOUT_MS,
+        timeoutMs: CLONE_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
         signal: opts.signal,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       },
     );
 
-    const { stdout } = await execFileAsync(opts.bloodBin, [cloneDir, '--json'], {
-      timeout: GITHUB_SCAN_TIMEOUT_MS,
+    measureDirWithinQuota(cloneDir, MAX_CLONE_CHECKOUT_BYTES, MAX_CLONE_FILES);
+
+    const usePrlimit = process.platform === 'linux' && fs.existsSync('/usr/bin/prlimit');
+    const scanCmd = usePrlimit ? '/usr/bin/prlimit' : opts.bloodBin;
+    const scanArgs = usePrlimit
+      ? ['--as=536870912', '--cpu=20', opts.bloodBin, cloneDir, '--json']
+      : [cloneDir, '--json'];
+
+    const { stdout } = await execDetachedGroup(scanCmd, scanArgs, {
+      timeoutMs: GITHUB_SCAN_TIMEOUT_MS,
       maxBuffer: GITHUB_SCAN_MAX_BUFFER,
       signal: opts.signal,
     });

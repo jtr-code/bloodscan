@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { cleanupStaleTempDirs } from './githubScan';
 import {
   applySecurityHeaders,
   buildEnvApiOptions,
@@ -68,9 +69,18 @@ const handlers = createApiHandlers(
   buildEnvApiOptions({ repoRoot, enableLocalDefault: false }),
 );
 
+cleanupStaleTempDirs();
+
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  const pathname = url.pathname;
+  let pathname: string;
+  try {
+    pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+  } catch {
+    res.statusCode = 400;
+    applySecurityHeaders(res, { isHttps: req.headers['x-forwarded-proto'] === 'https' });
+    res.end('Bad Request');
+    return;
+  }
 
   if (pathname === '/api/health') return handlers.handleHealth(req, res);
   if (pathname === '/api/config') return handlers.handleConfig(req, res);

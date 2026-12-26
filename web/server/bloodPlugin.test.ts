@@ -229,9 +229,22 @@ describe('bloodPlugin API handlers', () => {
     expect(scanRes.statusCode).toBe(403);
 
     const healthRes = makeMockRes();
-    handleHealth(makeMockReq({ method: 'GET' }), healthRes);
+    await handleHealth(makeMockReq({ method: 'GET' }), healthRes);
     expect(healthRes.statusCode).toBe(200);
     expect(healthRes.json()).toMatchObject({ ok: true, engine: true, mode: 'public-github' });
+
+    const brokenBin = path.join(tmpRoot, 'bad-arch-bin');
+    fs.writeFileSync(brokenBin, '\x00\x01\x02invalid-elf-binary');
+    fs.chmodSync(brokenBin, 0o755);
+    const { handleHealth: badHealth } = createApiHandlers({
+      repoRoot: repoDir,
+      allowRoot: tmpRoot,
+      bloodBin: brokenBin,
+    });
+    const badRes = makeMockRes();
+    await badHealth(makeMockReq({ method: 'GET' }), badRes);
+    expect(badRes.statusCode).toBe(503);
+    expect(badRes.json()).toMatchObject({ ok: false, engine: false });
   });
 
   it('verifies signed Agency Pass license tokens and rejects invalid tokens', async () => {

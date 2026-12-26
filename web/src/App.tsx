@@ -271,12 +271,18 @@ export default function App() {
               if (payload.unlocked && payload.license) {
                 saveUnlockedLicense(payload.license);
                 setUnlockedBannerKey(payload.license);
+                window.history.replaceState({}, '', window.location.pathname);
+              } else if (verifyRes.status === 202) {
+                setError('Payment is still confirming with Stripe. Reload in a few seconds to claim your Agency Pass license key.');
               }
+            } else if (active) {
+              setError('Payment confirmation could not be verified yet. Refresh to retry while keeping your session ID.');
             }
           } catch {
-            // Keep scan initialization non-blocking even if verification retries later.
+            if (active) {
+              setError('Could not reach Stripe verification. Refresh to retry.');
+            }
           }
-          window.history.replaceState({}, '', window.location.pathname);
         } else {
           let storedKey = '';
           try {
@@ -712,9 +718,11 @@ export default function App() {
             minutes) solely to prevent duplicate cloning load.
           </p>
           <p>
-            <strong>Payments &amp; licenses:</strong> Agency Audit Pass payments ($49 one-time) are
-            processed directly by Stripe Checkout; BloodScan never receives or stores card numbers.
-            Your activated license key is stored only in your browser&apos;s local storage.
+            <strong>Payments, licensing &amp; refunds:</strong> Agency Audit Pass purchases ($49
+            one-time) are processed directly by Stripe Checkout; BloodScan never receives or stores
+            card details. Activated license keys are stored locally in your browser. For refund or
+            support requests within 14 days of purchase, contact the repository operator listed in
+            the deployed host footer or Stripe receipt.
           </p>
         </section>
       )}

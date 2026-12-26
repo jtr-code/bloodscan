@@ -59,14 +59,15 @@ describe('classifyGithubScanError', () => {
       classifyGithubScanError({ stderr: 'remote: Repository not found.\nfatal: repository not found' }).status,
     ).toBe(404);
     expect(classifyGithubScanError({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }).status).toBe(413);
+    expect(classifyGithubScanError({ code: 'REPO_QUOTA_EXCEEDED', message: 'too big' }).status).toBe(413);
     expect(classifyGithubScanError(new Error('unexpected')).status).toBe(502);
   });
 });
 
 describe('ReportCache & ConcurrencyGate', () => {
-  it('caches values with TTL expiration and LRU eviction', () => {
+  it('caches values with TTL expiration, byte budget, and LRU eviction', () => {
     let now = 1000;
-    const cache = new ReportCache<string>(2, 10_000, () => now);
+    const cache = new ReportCache<string>(2, 10_000, 1024, () => now);
     cache.set('a/b', 'report-ab');
     cache.set('c/d', 'report-cd');
     expect(cache.get('a/b')).toBe('report-ab'); // refreshes a/b as MRU
@@ -76,6 +77,12 @@ describe('ReportCache & ConcurrencyGate', () => {
 
     now += 11_000;
     expect(cache.get('a/b')).toBeNull();
+
+    const tinyByteCache = new ReportCache<string>(10, 10_000, 20, () => now);
+    tinyByteCache.set('k1', '123456789', 12);
+    tinyByteCache.set('k2', 'abcdefghi', 12); // exceeds 20 byte budget -> evicts k1
+    expect(tinyByteCache.get('k1')).toBeNull();
+    expect(tinyByteCache.get('k2')).toBe('abcdefghi');
   });
 
   it('caps concurrent clones and releases slots idempotently', () => {

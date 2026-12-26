@@ -19,27 +19,25 @@ Follow least-privilege key management — use a restricted key (`rk_`) scoped to
    ```sh
    openssl rand -hex 32
    ```
-   Store all secrets in your host's encrypted secret manager (Railway/Fly Secrets), never in git.
+   Set `PUBLIC_URL=https://<your-domain>` and store all secrets in your host's secret manager (Railway/Fly Secrets), never in `.env` or git.
 
-## 2. Linux Binary & Container Build
+## 2. Docker Container & Architecture
 
-Because `engine/bloodscan` on macOS is compiled for Mach-O, build a Linux target binary before deploying the Docker image:
+`Dockerfile` compiles the official Blood `v0.0.23` engine cleanly on Ubuntu 24.04 for either `linux/amd64` or `linux/arm64` (`TARGETARCH`), verifies the SHA-256 checksum of the release tarball, builds `web/dist` and `web/dist-server/prodServer.mjs`, and runs as non-root `USER node`:
 
 ```sh
-cd engine
-blood build --release --target x86_64-unknown-linux-gnu -o bloodscan
+docker build -t bloodscan-prod .
+docker run --rm -p 8080:8080 bloodscan-prod
 ```
 
-Then deploy the root `Dockerfile` on Railway or Fly.io (`1 GB` RAM recommended):
-
-- `BLOODSCAN_ENABLE_LOCAL=0` (disables local filesystem scanning; exposes public GitHub mode only)
-- `BLOODSCAN_TRUST_PROXY=1` (enables proxy IP extraction for `/api/scan-github` rate limiting)
-- Health check endpoint: `GET /api/health` (`200 { ok: true, engine: true }`)
+- Runtime defaults: `BLOODSCAN_ENABLE_LOCAL=0` (disables local filesystem scanning), `BLOODSCAN_TRUST_PROXY=1` (extracts client IP via `fly-client-ip` / `cf-connecting-ip` / rightmost `X-Forwarded-For` behind an appending reverse proxy).
+- Health check endpoint: `GET /api/health` (verifies `bloodscan` actually executes on the host architecture — returns `200 { ok: true, engine: true }` or `503`).
 
 ## 3. Pre-Launch Verification Checklist
 
-- [ ] `cd web && npm test && npm run build && npm audit` passes with 0 vulnerabilities.
+- [ ] `cd engine && blood test && blood check && blood lint` passes cleanly.
+- [ ] `cd web && npm test && npm run build && npm audit` passes cleanly.
 - [ ] `GET /api/health` returns `200` with `engine: true`.
 - [ ] `POST /api/scan` returns `403` in public production (`BLOODSCAN_ENABLE_LOCAL=0`).
-- [ ] Complete one $0/$49 sandbox test purchase end-to-end and verify `BSPRO....` license issuance and white-label PDF export.
-- [ ] Verify `Zero-Retention Privacy Policy & Terms` reflects live host domain and billing contact.
+- [ ] Complete one sandbox purchase end-to-end, confirming only `metadata.product = "bloodscan_agency"` sessions issue `BSPRO.*` keys.
+- [ ] Verify Privacy Policy, refund instructions, and support contact details are published before enabling live Stripe billing.

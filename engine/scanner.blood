@@ -1,5 +1,13 @@
 namespace bloodscan.scanner
 
+priv fn max_findings() -> u64 { 2000 }
+priv fn max_scanned_entries() -> u64 { 25000 }
+priv fn max_total_bytes() -> u64 { 150 * 1024 * 1024 }
+
+priv fn budget_exhausted(state: WalkState) -> bool {
+    (state.total_files + state.skipped_files) >= max_scanned_entries()
+        || state.total_bytes >= max_total_bytes()
+}
 @derive(Copy)
 priv struct ExtAcc {
     files: u64,
@@ -79,13 +87,17 @@ priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs 
 
     let found_debt = bloodscan.debt.scan_lines(rel_path, content)
     for d in move found_debt {
-        state.debt_items.push(move d)
+        if state.debt_items.len() < max_findings() {
+            state.debt_items.push(move d)
+        }
     }
 
     if ext == "md" || ext == "markdown" {
         let broken = bloodscan.markdown.scan_markdown_file(state.root, rel_path, content)
         for b in move broken {
-            state.broken_links.push(move b)
+            if state.broken_links.len() < max_findings() {
+                state.broken_links.push(move b)
+            }
         }
     }
 }
@@ -110,6 +122,7 @@ priv fn walk_dir(
     entries.sort_by { (a: std.sys.DirEntry, b: std.sys.DirEntry) -> Ordering => a.name.cmp(b.name) }
 
     for entry in entries {
+        if budget_exhausted(state) { break }
         if entry.kind is .Symlink || entry.kind is .Other {
             continue
         }

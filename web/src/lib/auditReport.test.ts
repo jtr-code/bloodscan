@@ -48,10 +48,17 @@ describe('computeHealthScore', () => {
 });
 
 describe('audit report builders', () => {
-  it('builds a clean Markdown summary', () => {
-    const md = buildMarkdownReport(riskyReport);
+  it('builds a clean Markdown summary with escaped pipes and HTML tags', () => {
+    const injected: ScanReport = {
+      ...riskyReport,
+      broken_links: [
+        { file: 'docs/a.md', line: 2, text: 'A | B <img src=x>\nnewline', target: './dead|pipe.md' },
+      ],
+    };
+    const md = buildMarkdownReport(injected);
     expect(md).toContain('# BloodScan Audit Report');
-    expect(md).toContain('./dead.md');
+    expect(md).toContain('A \\| B &lt;img src=x&gt; newline');
+    expect(md).toContain('./dead\\|pipe.md');
     expect(md).toContain('FIXME');
   });
 

@@ -2,10 +2,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
 import {
+  AGENCY_PRODUCT_TAG,
   CHECKOUT_INTEGRATION_ID,
   createAgencyCheckoutSession,
   createFulfilledSessionStore,
   processStripeWebhook,
+  retrieveAndValidateAgencySession,
   signAgencyLicense,
   verifyAgencyLicense,
 } from './stripeLicense';
@@ -13,14 +15,15 @@ import {
 describe('stripeLicense', () => {
   const secret = 'test_hmac_secret_do_not_use_in_prod';
 
-  it('signs and verifies HMAC-SHA256 Agency Pass license tokens cleanly', () => {
-    const token = signAgencyLicense('cs_test_12345', secret, 1_700_000_000);
+  it('signs and verifies HMAC-SHA256 Agency Pass license tokens without truncating long session IDs', () => {
+    const longSid = `cs_live_${'a'.repeat(62)}`;
+    const token = signAgencyLicense(longSid, secret, 1_700_000_000);
     expect(token.startsWith('BSPRO.')).toBe(true);
 
     const ok = verifyAgencyLicense(token, secret);
     expect(ok).toEqual({
       valid: true,
-      payload: { v: 1, tier: 'agency', sid: 'cs_test_12345', iat: 1_700_000_000 },
+      payload: { v: 1, tier: 'agency', sid: longSid, iat: 1_700_000_000 },
     });
 
     expect(verifyAgencyLicense(`${token}tampered`, secret)).toEqual({ valid: false });
@@ -28,7 +31,7 @@ describe('stripeLicense', () => {
     expect(verifyAgencyLicense('invalid-token', secret)).toEqual({ valid: false });
   });
 
-  it('creates dynamic Checkout Session without hardcoded payment_method_types', async () => {
+  it('creates dynamic Checkout Session with product metadata and no hardcoded payment_method_types', async () => {
     const createMock = vi.fn().mockResolvedValue({
       id: 'cs_test_abc',
       url: 'https://checkout.stripe.com/c/pay/cs_test_abc',
@@ -38,7 +41,7 @@ describe('stripeLicense', () => {
     const result = await createAgencyCheckoutSession({
       stripe: fakeStripe,
       priceId: 'price_agency_49',
-      originUrl: 'https://bloodscan.example',
+      originUrl: 'https://bloodscan.example/',
     });
 
     expect(result.url).toBe('https://checkout.stripe.com/c/pay/cs_test_abc');
@@ -47,13 +50,60 @@ describe('stripeLicense', () => {
     expect(arg).toMatchObject({
       mode: 'payment',
       line_items: [{ price: 'price_agency_49', quantity: 1 }],
+      metadata: { product: AGENCY_PRODUCT_TAG },
       integration_identifier: CHECKOUT_INTEGRATION_ID,
       success_url: 'https://bloodscan.example/?checkout=success&session_id={CHECKOUT_SESSION_ID}',
       cancel_url: 'https://bloodscan.example/?checkout=cancelled',
     });
   });
 
-  it('verifies webhooks, gates fulfillment on payment_status=paid, and handles async failures', () => {
+  it('rejects paid Stripe sessions from unrelated products or mismatched prices/quantities', async () => {
+    const makeStripeWithSession = (session: unknown) =>
+      ({
+        checkout: { sessions: { retrieve: vi.fn().mockResolvedValue(session) } },
+      }) as unknown as Stripe;
+
+    const wrongProduct = await retrieveAndValidateAgencySession(
+      makeStripeWithSession({
+        id: 'cs_other',
+        payment_status: 'paid',
+        mode: 'payment',
+        metadata: { product: 'other_product' },
+        line_items: { data: [{ price: { id: 'price_agency_49' }, quantity: 1 }] },
+      }),
+      'cs_other',
+      'price_agency_49',
+    );
+    expect(wrongProduct.status).toBe('invalid');
+
+    const wrongPrice = await retrieveAndValidateAgencySession(
+      makeStripeWithSession({
+        id: 'cs_wrong_price',
+        payment_status: 'paid',
+        mode: 'payment',
+        metadata: { product: AGENCY_PRODUCT_TAG },
+        line_items: { data: [{ price: { id: 'price_cheap_5' }, quantity: 1 }] },
+      }),
+      'cs_wrong_price',
+      'price_agency_49',
+    );
+    expect(wrongPrice.status).toBe('invalid');
+
+    const validPurchase = await retrieveAndValidateAgencySession(
+      makeStripeWithSession({
+        id: 'cs_ok',
+        payment_status: 'paid',
+        mode: 'payment',
+        metadata: { product: AGENCY_PRODUCT_TAG },
+        line_items: { data: [{ price: { id: 'price_agency_49' }, quantity: 1 }] },
+      }),
+      'cs_ok',
+      'price_agency_49',
+    );
+    expect(validPurchase.status).toBe('paid');
+  });
+
+  it('verifies webhooks, requires agency product metadata + payment_status=paid, and handles async failures', () => {
     const store = createFulfilledSessionStore();
 
     const makeWebhookStripe = (event: unknown) =>
@@ -63,10 +113,31 @@ describe('stripeLicense', () => {
         },
       }) as unknown as Stripe;
 
+    const unrelatedRes = processStripeWebhook({
+      stripe: makeWebhookStripe({
+        type: 'checkout.session.completed',
+        data: { object: { id: 'cs_other', mode: 'payment', payment_status: 'paid', metadata: {} } },
+      }),
+      rawBody: Buffer.from('{}'),
+      signature: 'sig',
+      webhookSecret: 'whsec_test',
+      licenseSecret: secret,
+      store,
+    });
+    expect(unrelatedRes).toEqual({ handled: true, action: 'ignored', sessionId: 'cs_other' });
+    expect(store.hasPaid('cs_other')).toBe(false);
+
     const pendingRes = processStripeWebhook({
       stripe: makeWebhookStripe({
         type: 'checkout.session.completed',
-        data: { object: { id: 'cs_pending', payment_status: 'unpaid' } },
+        data: {
+          object: {
+            id: 'cs_pending',
+            mode: 'payment',
+            payment_status: 'unpaid',
+            metadata: { product: AGENCY_PRODUCT_TAG },
+          },
+        },
       }),
       rawBody: Buffer.from('{}'),
       signature: 'sig',
@@ -80,7 +151,14 @@ describe('stripeLicense', () => {
     const paidRes = processStripeWebhook({
       stripe: makeWebhookStripe({
         type: 'checkout.session.async_payment_succeeded',
-        data: { object: { id: 'cs_paid', payment_status: 'paid' } },
+        data: {
+          object: {
+            id: 'cs_paid',
+            mode: 'payment',
+            payment_status: 'paid',
+            metadata: { product: AGENCY_PRODUCT_TAG },
+          },
+        },
       }),
       rawBody: Buffer.from('{}'),
       signature: 'sig',
