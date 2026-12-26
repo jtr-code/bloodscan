@@ -5,7 +5,7 @@ priv fn is_ident_byte(b: u8) -> bool {
 }
 
 priv fn match_marker(line: str, needle: str, require_colon: bool) -> bool {
-    let pos = line.find(needle) catch { _ => return false }
+    let pos = line.find(needle) catch { NotFound { .. } => return false }
     if pos > 0 && is_ident_byte(line.byte(pos - 1)) {
         return false
     }
