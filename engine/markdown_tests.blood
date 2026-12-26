@@ -5,7 +5,7 @@ test "extracts relative markdown links while skipping code and external urls" {
 # Title
 See [Guide](docs/guide.md) and [Missing](./missing.md#sec).
 Ignore [Web](https://example.com) and [Mail](mailto:a@b.com) and [Anchor](#top).
-Ignore inline `[Fake](nope.md)` code.
+Ignore inline `[Fake](nope.md)` code and (tracks ``` fence, parses `[AlsoFake](nope2.md)`).
 ```md
 [CodeBlock](also-ignored.md)
 ```

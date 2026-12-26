@@ -20,7 +20,7 @@ priv fn is_external_or_anchor(raw: str) -> bool {
 priv fn clean_raw_target(raw: str) -> str {
     let trimmed = raw.trim()
     if trimmed.starts_with("<") {
-        let end = trimmed.find(">") catch { _ => trimmed.len() }
+        let end = trimmed.find(">") catch { NotFound { .. } => trimmed.len() }
         if end > 1 {
             return trimmed[1..end].trim().clone()
         }
@@ -46,18 +46,47 @@ priv fn strip_query_and_fragment(target: str) -> str {
     target.clone()
 }
 
+priv fn count_backticks(line: str, pos: u64) -> u64 {
+    let n = line.len()
+    let c: u64 = 0
+    while pos + c < n && line.byte(pos + c) == 96 {
+        c += 1
+    }
+    c
+}
+
+priv fn find_matching_backticks(line: str, start: u64, run_len: u64) -> Option<u64> {
+    let n = line.len()
+    let i = start
+    while i < n {
+        if line.byte(i) == 96 {
+            let k = count_backticks(line, i)
+            if k == run_len {
+                return .Some(i + k)
+            }
+            i += k
+        } else {
+            i += 1
+        }
+    }
+    .None
+}
+
 priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
     let n = line.len()
-    let in_code = false
     let i: u64 = 0
     while i < n {
         let b = line.byte(i)
         if b == 96 {
-            in_code = !in_code
-            i += 1
+            let run_len = count_backticks(line, i)
+            if find_matching_backticks(line, i + run_len, run_len) is .Some(after_code) {
+                i = after_code
+            } else {
+                i += run_len
+            }
             continue
         }
-        if in_code || b != 91 {
+        if b != 91 {
             i += 1
             continue
         }
@@ -133,7 +162,7 @@ pub fn scan_markdown_file(
     if links.is_empty() { return broken }
 
     let full_file = std.path.join(repo_root, rel_file)
-    let base_dir = std.path.parent(full_file) catch { _ => repo_root.clone() }
+    let base_dir = std.path.parent(full_file) catch { NotFound { .. } => repo_root.clone() }
 
     for link in links {
         let fs_rel = strip_query_and_fragment(link.target)

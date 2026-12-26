@@ -1,0 +1,177 @@
+namespace bloodscan.scanner
+
+@derive(Copy)
+priv struct ExtAcc {
+    files: u64,
+    lines: u64,
+    bytes: u64,
+}
+
+priv struct WalkState {
+    root: str,
+    total_files: u64,
+    total_lines: u64,
+    total_bytes: u64,
+    skipped_files: u64,
+    broken_links: Vec<bloodscan.types.BrokenLink>,
+    debt_items: Vec<bloodscan.types.DebtItem>,
+    ext_map: Map<str, ExtAcc>,
+    all_files: Vec<bloodscan.types.FileStat>,
+}
+
+priv fn has_nul_byte(bytes: Vec<u8>) -> bool {
+    let limit = if bytes.len() < 512 { bytes.len() } else { 512 }
+    for i in 0..limit {
+        if bytes[i] == 0 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn count_lines(content: str) -> u64 {
+    if content.is_empty() {
+        return 0
+    }
+    content.lines().len()
+}
+
+priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(full_path) catch {
+        std.sys.IoError { .. } => {
+            state.skipped_files += 1
+            return
+        }
+    }
+    let byte_len = bytes.len()
+    let max_bytes: u64 = 2 * 1024 * 1024
+    if byte_len > max_bytes || has_nul_byte(bytes) {
+        state.skipped_files += 1
+        return
+    }
+    let content = std.text.from_utf8(bytes) catch {
+        std.Malformed { .. } => {
+            state.skipped_files += 1
+            return
+        }
+    }
+
+    let line_count = count_lines(content)
+    let ext = bloodscan.types.file_extension(rel_path)
+
+    state.total_files += 1
+    state.total_lines += line_count
+    state.total_bytes += byte_len
+
+    let prev = state.ext_map.lookup(ext) ?? ExtAcc { files: 0, lines: 0, bytes: 0 }
+    state.ext_map.insert(ext.clone(), ExtAcc {
+        files: prev.files + 1,
+        lines: prev.lines + line_count,
+        bytes: prev.bytes + byte_len,
+    })
+
+    state.all_files.push(bloodscan.types.FileStat {
+        path: rel_path.clone(),
+        lines: line_count,
+        bytes: byte_len,
+        ext: ext.clone(),
+    })
+
+    let found_debt = bloodscan.debt.scan_lines(rel_path, content)
+    for d in move found_debt {
+        state.debt_items.push(move d)
+    }
+
+    if ext == "md" || ext == "markdown" {
+        let broken = bloodscan.markdown.scan_markdown_file(state.root, rel_path, content)
+        for b in move broken {
+            state.broken_links.push(move b)
+        }
+    }
+}
+
+priv fn walk_dir(
+    mut state: WalkState,
+    dir_path: str,
+    rel_prefix: str,
+    depth: u64,
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if depth > 32 { return }
+    let entries = std.sys.Fs.list(dir_path)?
+    entries.sort_by { (a: std.sys.DirEntry, b: std.sys.DirEntry) -> Ordering => a.name.cmp(b.name) }
+
+    for entry in entries {
+        if entry.kind is .Symlink || entry.kind is .Other {
+            continue
+        }
+        let rel = if rel_prefix.is_empty() {
+            entry.name.clone()
+        } else {
+            "${rel_prefix}/${entry.name}"
+        }
+        let full = std.path.join(dir_path, entry.name)
+        if entry.kind is .Dir {
+            if bloodscan.types.is_ignored_dir(entry.name) {
+                continue
+            }
+            walk_dir(mut state, full, rel, depth + 1)?
+        } else if entry.kind is .File {
+            process_file(mut state, full, rel)
+        }
+    }
+}
+
+pub fn scan_repo(root: str) -> bloodscan.types.ScanReport needs { std.sys.Fs } fails { std.sys.IoError } {
+    let start_ns = std.perf.now_ns()
+    let norm_root = std.path.normalize(root)
+    let state = WalkState {
+        root: norm_root.clone(),
+        total_files: 0,
+        total_lines: 0,
+        total_bytes: 0,
+        skipped_files: 0,
+        broken_links: [],
+        debt_items: [],
+        ext_map: Map.new(),
+        all_files: [],
+    }
+
+    walk_dir(mut state, norm_root, "", 0)?
+
+    let extensions: Vec<bloodscan.types.ExtStat> = []
+    state.ext_map.for_each { ext, acc =>
+        extensions.push(bloodscan.types.ExtStat {
+            ext: ext.clone(),
+            files: acc.files,
+            lines: acc.lines,
+            bytes: acc.bytes,
+        })
+    }
+    extensions.sort_by { (a: bloodscan.types.ExtStat, b: bloodscan.types.ExtStat) -> Ordering =>
+        let by_lines = b.lines.cmp(a.lines)
+        if by_lines is .Equal { a.ext.cmp(b.ext) } else { by_lines }
+    }
+
+    state.all_files.sort_by { (a: bloodscan.types.FileStat, b: bloodscan.types.FileStat) -> Ordering =>
+        let by_lines = b.lines.cmp(a.lines)
+        if by_lines is .Equal { a.path.cmp(b.path) } else { by_lines }
+    }
+    let largest_limit = if state.all_files.len() < 15 { state.all_files.len() } else { 15 }
+    let largest_files = state.all_files.slice(0, largest_limit)
+
+    let end_ns = std.perf.now_ns()
+    let duration_ms = if end_ns >= start_ns { (end_ns - start_ns) / 1_000_000 } else { 0 }
+
+    bloodscan.types.ScanReport {
+        root: norm_root,
+        duration_ms,
+        total_files: state.total_files,
+        total_lines: state.total_lines,
+        total_bytes: state.total_bytes,
+        skipped_files: state.skipped_files,
+        broken_links: move state.broken_links,
+        debt_items: move state.debt_items,
+        extensions,
+        largest_files,
+    }
+}

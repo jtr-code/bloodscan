@@ -1,0 +1,46 @@
+namespace bloodscan
+
+priv fn render_summary(r: bloodscan.types.ScanReport) -> str {
+    let out = "bloodscan ${r.root}\n"
+    out.push("  files: ${r.total_files}  lines: ${r.total_lines}  bytes: ${r.total_bytes}  skipped: ${r.skipped_files}  time: ${r.duration_ms}ms\n")
+    out.push("  broken links: ${r.broken_links.len()}  debt markers: ${r.debt_items.len()}\n")
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let target = "."
+        let as_json = false
+        for arg in args {
+            if arg == "--json" {
+                as_json = true
+            } else if !arg.starts_with("-") {
+                target = arg.clone()
+            }
+        }
+
+        let report = bloodscan.scanner.scan_repo(target) catch {
+            e => {
+                std.sys.Stdio.eprintln("bloodscan error: $e")
+                return 1
+            }
+        }
+
+        let payload = if as_json {
+            let s = std.json.encode(report)
+            s.push("\n")
+            s
+        } else {
+            render_summary(report)
+        }
+
+        std.sys.Stdio.write_out(payload) catch {
+            e => {
+                std.sys.Stdio.eprintln("bloodscan write error: $e")
+                return 1
+            }
+        }
+        0
+    }
+}
