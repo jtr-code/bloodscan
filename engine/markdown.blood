@@ -1,0 +1,159 @@
+namespace bloodscan.markdown
+
+pub struct ExtractedLink {
+    pub line: u64,
+    pub text: str,
+    pub target: str,
+}
+
+priv fn is_external_or_anchor(raw: str) -> bool {
+    raw.is_empty()
+        || raw.starts_with("#")
+        || raw.starts_with("http://")
+        || raw.starts_with("https://")
+        || raw.starts_with("mailto:")
+        || raw.starts_with("tel:")
+        || raw.starts_with("data:")
+        || raw.starts_with("javascript:")
+}
+
+priv fn clean_raw_target(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.starts_with("<") {
+        let end = trimmed.find(">") catch { _ => trimmed.len() }
+        if end > 1 {
+            return trimmed[1..end].trim().clone()
+        }
+    }
+    let n = trimmed.len()
+    for i in 0..n {
+        let b = trimmed.byte(i)
+        if b == 32 || b == 9 {
+            return trimmed[0..i].clone()
+        }
+    }
+    trimmed
+}
+
+priv fn strip_query_and_fragment(target: str) -> str {
+    let n = target.len()
+    for i in 0..n {
+        let b = target.byte(i)
+        if b == 35 || b == 63 {
+            return target[0..i].clone()
+        }
+    }
+    target.clone()
+}
+
+priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
+    let n = line.len()
+    let in_code = false
+    let i: u64 = 0
+    while i < n {
+        let b = line.byte(i)
+        if b == 96 {
+            in_code = !in_code
+            i += 1
+            continue
+        }
+        if in_code || b != 91 {
+            i += 1
+            continue
+        }
+        // Find closing ']' on same line
+        let close_bracket: Option<u64> = .None
+        let j = i + 1
+        while j < n {
+            let bj = line.byte(j)
+            if bj == 96 { break }
+            if bj == 93 {
+                close_bracket = .Some(j)
+                break
+            }
+            j += 1
+        }
+        let .Some(cb) = close_bracket else {
+            i += 1
+            continue
+        }
+        if cb + 1 >= n || line.byte(cb + 1) != 40 {
+            i = cb + 1
+            continue
+        }
+        // Find closing ')'
+        let close_paren: Option<u64> = .None
+        let k = cb + 2
+        while k < n {
+            if line.byte(k) == 41 {
+                close_paren = .Some(k)
+                break
+            }
+            k += 1
+        }
+        let .Some(cp) = close_paren else {
+            i = cb + 2
+            continue
+        }
+        let text = line[(i + 1)..cb].trim().clone()
+        let raw_target = line[(cb + 2)..cp].clone()
+        let target = clean_raw_target(raw_target)
+        if !is_external_or_anchor(target) {
+            out.push(ExtractedLink { line: line_no, text, target })
+        }
+        i = cp + 1
+    }
+}
+
+pub fn extract_links(content: str) -> Vec<ExtractedLink> {
+    let out: Vec<ExtractedLink> = []
+    let lines = content.lines()
+    let in_fence = false
+    let line_no: u64 = 0
+    for line in lines {
+        line_no += 1
+        let trimmed = line.trim()
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence
+            continue
+        }
+        if in_fence { continue }
+        parse_line_links(line_no, line, mut out)
+    }
+    out
+}
+
+pub fn scan_markdown_file(
+    repo_root: str,
+    rel_file: str,
+    content: str,
+) -> Vec<bloodscan.types.BrokenLink> needs { std.sys.Fs } {
+    let broken: Vec<bloodscan.types.BrokenLink> = []
+    let links = extract_links(content)
+    if links.is_empty() { return broken }
+
+    let full_file = std.path.join(repo_root, rel_file)
+    let base_dir = std.path.parent(full_file) catch { _ => repo_root.clone() }
+
+    for link in links {
+        let fs_rel = strip_query_and_fragment(link.target)
+        if fs_rel.is_empty() { continue }
+        let raw_resolved = if fs_rel.starts_with("/") {
+            std.path.join(repo_root, fs_rel[1..fs_rel.len()].clone())
+        } else {
+            std.path.join(base_dir, fs_rel)
+        }
+        let resolved = std.path.normalize(raw_resolved)
+        let ok = std.sys.Fs.exists(resolved) ?? false
+        if !ok {
+            broken.push(bloodscan.types.BrokenLink {
+                file: rel_file.clone(),
+                line: link.line,
+                text: link.text,
+                target: link.target,
+                resolved,
+            })
+        }
+    }
+    broken
+}

@@ -1,0 +1,59 @@
+namespace bloodscan.markdown
+
+test "extracts relative markdown links while skipping code and external urls" {
+    let md = """
+# Title
+See [Guide](docs/guide.md) and [Missing](./missing.md#sec).
+Ignore [Web](https://example.com) and [Mail](mailto:a@b.com) and [Anchor](#top).
+Ignore inline `[Fake](nope.md)` code.
+```md
+[CodeBlock](also-ignored.md)
+```
+Also [Titled](notes.md "Some Title").
+"""
+    let links = extract_links(md)
+    assert links.len() == 3
+    assert links[0].text == "Guide"
+    assert links[0].target == "docs/guide.md"
+    assert links[0].line == 2
+    assert links[1].target == "./missing.md#sec"
+    assert links[1].line == 2
+    assert links[2].target == "notes.md"
+    assert links[2].line == 8
+}
+
+test "detects broken relative links against MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo/docs")?
+        std.sys.write_text("/repo/docs/ok.md", "# ok")?
+        std.sys.write_text("/repo/README.md", "# Home")?
+
+        let content = """
+[Good](docs/ok.md#intro)
+[Up](../README.md)
+[Broken](docs/nope.md)
+"""
+        let broken = scan_markdown_file("/repo", "sub/page.md", content)
+        // docs/ok.md from sub/page.md -> /repo/sub/docs/ok.md (broken!)
+        // ../README.md from sub/page.md -> /repo/README.md (exists!)
+        // docs/nope.md from sub/page.md -> /repo/sub/docs/nope.md (broken!)
+        assert broken.len() == 2
+        assert broken[0].file == "sub/page.md"
+        assert broken[0].line == 1
+        assert broken[0].target == "docs/ok.md#intro"
+        assert broken[1].line == 3
+        assert broken[1].target == "docs/nope.md"
+    }
+}
+
+test "resolves root markdown file links cleanly" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo/docs")?
+        std.sys.write_text("/repo/docs/guide.md", "# guide")?
+
+        let content = "[Guide](docs/guide.md?raw=1#top)\n[Dead](docs/dead.md)\n"
+        let broken = scan_markdown_file("/repo", "README.md", content)
+        assert broken.len() == 1
+        assert broken[0].target == "docs/dead.md"
+    }
+}
