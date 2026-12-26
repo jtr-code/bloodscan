@@ -1,0 +1,81 @@
+namespace bloodscan.types
+
+@derive(std.Json, Eq, Show)
+pub struct BrokenLink {
+    pub file: str,
+    pub line: u64,
+    pub text: str,
+    pub target: str,
+    pub resolved: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct DebtItem {
+    pub file: str,
+    pub line: u64,
+    pub kind: str,
+    pub text: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ExtStat {
+    pub ext: str,
+    pub files: u64,
+    pub lines: u64,
+    pub bytes: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct FileStat {
+    pub path: str,
+    pub lines: u64,
+    pub bytes: u64,
+    pub ext: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ScanReport {
+    pub root: str,
+    pub duration_ms: u64,
+    pub total_files: u64,
+    pub total_lines: u64,
+    pub total_bytes: u64,
+    pub skipped_files: u64,
+    pub broken_links: Vec<BrokenLink>,
+    pub debt_items: Vec<DebtItem>,
+    pub extensions: Vec<ExtStat>,
+    pub largest_files: Vec<FileStat>,
+}
+
+pub fn is_ignored_dir(name: str) -> bool {
+    name == ".git"
+        || name == "node_modules"
+        || name == "target"
+        || name == "dist"
+        || name == ".blood"
+        || name == ".superpowers"
+        || name == ".next"
+        || name == "__pycache__"
+}
+
+pub fn file_extension(rel_path: str) -> str {
+    let n = rel_path.len()
+    let last_slash: Option<u64> = .None
+    let last_dot: Option<u64> = .None
+    for i in 0..n {
+        let b = rel_path.byte(i)
+        if b == 47 || b == 92 {
+            last_slash = .Some(i)
+        } else if b == 46 {
+            last_dot = .Some(i)
+        }
+    }
+    let start: u64 = match last_slash {
+        .Some(s) => s + 1,
+        .None => 0,
+    }
+    match last_dot {
+        .Some(d) if d > start && d + 1 < n => rel_path[(d + 1)..n].clone(),
+        _ => "(none)",
+    }
+}

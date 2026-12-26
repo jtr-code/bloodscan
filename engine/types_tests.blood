@@ -1,0 +1,40 @@
+namespace bloodscan.types
+
+test "ignored directories" {
+    assert is_ignored_dir(".git")
+    assert is_ignored_dir("node_modules")
+    assert is_ignored_dir("target")
+    assert is_ignored_dir("dist")
+    assert is_ignored_dir(".blood")
+    assert is_ignored_dir(".superpowers")
+    assert is_ignored_dir(".next")
+    assert !is_ignored_dir("src")
+    assert !is_ignored_dir("docs")
+}
+
+test "file extension extraction" {
+    assert file_extension("README.md") == "md"
+    assert file_extension("src/App.tsx") == "tsx"
+    assert file_extension("Makefile") == "(none)"
+    assert file_extension(".gitignore") == "(none)"
+    assert file_extension("a.b/c") == "(none)"
+}
+
+test "scan report encodes to json" {
+    let report = ScanReport {
+        root: "/tmp/demo",
+        duration_ms: 4,
+        total_files: 1,
+        total_lines: 10,
+        total_bytes: 120,
+        skipped_files: 0,
+        broken_links: [],
+        debt_items: [],
+        extensions: [ExtStat { ext: "md", files: 1, lines: 10, bytes: 120 }],
+        largest_files: [FileStat { path: "README.md", lines: 10, bytes: 120, ext: "md" }],
+    }
+    let encoded = std.json.encode(report)
+    assert encoded.contains("\"root\":\"/tmp/demo\"")
+    assert encoded.contains("\"total_files\":1")
+    assert encoded.contains("\"ext\":\"md\"")
+}
