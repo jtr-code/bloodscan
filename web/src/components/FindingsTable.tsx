@@ -265,7 +265,9 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
                     <div className="bar-track" aria-hidden="true">
                       <div
                         className="bar-fill"
-                        style={{ width: `${Math.max(4, Math.round((ext.lines / maxExtLines) * 100))}%` }}
+                        style={{
+                          transform: `scaleX(${Math.max(0.04, ext.lines / maxExtLines)})`,
+                        }}
                       />
                     </div>
                   </td>

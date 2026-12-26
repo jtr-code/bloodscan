@@ -163,6 +163,31 @@ describe('App', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('closes ExportModal cleanly on cancel event and header Close button', async () => {
+    installFetchMock();
+    render(<App />);
+    await screen.findByText('./missing-arch.md');
+
+    fireEvent.click(screen.getByRole('button', { name: /Export Audit Report/i }));
+    const dialog = screen.getByRole('dialog') as HTMLDialogElement;
+    expect(dialog).toBeInTheDocument();
+
+    const cancelEvent = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(cancelEvent);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Export Audit Report/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Close export dialog/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
   it('paginates large result sets and supports ArrowRight tab navigation', async () => {
     const manyDebt = Array.from({ length: 125 }, (_, i) => ({
       file: `src/file-${i + 1}.ts`,

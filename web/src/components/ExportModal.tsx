@@ -23,6 +23,39 @@ function triggerDownload(filename: string, content: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
+let topLayerExitSupported: boolean | null = null;
+
+function supportsTopLayerExit(): boolean {
+  if (topLayerExitSupported !== null) return topLayerExitSupported;
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function') {
+    topLayerExitSupported = false;
+    return false;
+  }
+  topLayerExitSupported =
+    CSS.supports('overlay', 'auto') && CSS.supports('transition-behavior', 'allow-discrete');
+  return topLayerExitSupported;
+}
+
+async function closeTopLayer(dialog: HTMLDialogElement) {
+  if (!dialog.open) return;
+  if (supportsTopLayerExit()) {
+    dialog.close();
+    return;
+  }
+  if (dialog.hasAttribute('data-closing')) return;
+  dialog.setAttribute('data-closing', '');
+  if (typeof dialog.getAnimations === 'function') {
+    const animations = dialog.getAnimations({ subtree: true });
+    if (animations.length > 0) {
+      await Promise.allSettled(animations.map((anim) => anim.finished));
+    }
+  }
+  dialog.removeAttribute('data-closing');
+  if (dialog.open) {
+    dialog.close();
+  }
+}
+
 export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) {
   const [preparedFor, setPreparedFor] = useState('');
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -30,15 +63,34 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
   const titleId = useId();
   const health = computeHealthScore(report);
 
+  const requestClose = () => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    void closeTopLayer(dialog);
+  };
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
+    dialog.removeAttribute('data-closing');
     if (!dialog.open) {
       dialog.showModal();
     }
 
+    const onCancel = (e: Event) => {
+      if (!supportsTopLayerExit()) {
+        e.preventDefault();
+        void closeTopLayer(dialog);
+      }
+    };
+    dialog.addEventListener('cancel', onCancel);
+
     // Fallback light-dismiss for browsers without native <dialog closedby="any"> (Safari).
-    if ('closedBy' in HTMLDialogElement.prototype) return;
+    if ('closedBy' in HTMLDialogElement.prototype) {
+      return () => {
+        dialog.removeEventListener('cancel', onCancel);
+      };
+    }
 
     const isOutside = (e: PointerEvent) => {
       const r = dialog.getBoundingClientRect();
@@ -49,7 +101,7 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
     };
     const onUp = (e: PointerEvent) => {
       if (pressedOutsideRef.current && isOutside(e)) {
-        dialog.close();
+        void closeTopLayer(dialog);
       }
       pressedOutsideRef.current = false;
     };
@@ -57,6 +109,7 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
     dialog.addEventListener('pointerdown', onDown);
     dialog.addEventListener('pointerup', onUp);
     return () => {
+      dialog.removeEventListener('cancel', onCancel);
       dialog.removeEventListener('pointerdown', onDown);
       dialog.removeEventListener('pointerup', onUp);
     };
@@ -86,7 +139,7 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
           <button
             type="button"
             className="icon-close"
-            onClick={() => dialogRef.current?.close()}
+            onClick={requestClose}
             aria-label="Close export dialog"
           >
             <X size={18} strokeWidth={2} aria-hidden="true" />
@@ -166,7 +219,7 @@ export function ExportModal({ report, checkoutUrl, onClose }: ExportModalProps) 
               <button
                 type="button"
                 className="preset-pill"
-                onClick={() => dialogRef.current?.close()}
+                onClick={requestClose}
               >
                 Continue with Free
               </button>
