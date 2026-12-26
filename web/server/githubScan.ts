@@ -1,0 +1,128 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const SLUG_SEGMENT = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$/;
+
+export type GithubUrlResult =
+  | { ok: true; cloneUrl: string; slug: string }
+  | { ok: false; error: string };
+
+export function parsePublicGithubUrl(raw: unknown): GithubUrlResult {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return { ok: false, error: 'Enter a public GitHub repository URL.' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return { ok: false, error: 'Invalid URL format. Example: https://github.com/owner/repo' };
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') {
+    return { ok: false, error: 'Only public https://github.com/<owner>/<repo> URLs are supported.' };
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return { ok: false, error: 'URL must not contain credentials, query strings, or fragments.' };
+  }
+
+  const parts = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/');
+  if (parts.length !== 2) {
+    return { ok: false, error: 'Use a repository root URL: https://github.com/<owner>/<repo>' };
+  }
+
+  const owner = parts[0];
+  const repo = parts[1].endsWith('.git') ? parts[1].slice(0, -4) : parts[1];
+
+  if (!SLUG_SEGMENT.test(owner) || !SLUG_SEGMENT.test(repo) || owner.includes('..') || repo.includes('..')) {
+    return { ok: false, error: 'Invalid GitHub owner or repository name.' };
+  }
+
+  const slug = `${owner}/${repo}`;
+  return {
+    ok: true,
+    cloneUrl: `https://github.com/${slug}.git`,
+    slug,
+  };
+}
+
+export class FixedWindowRateLimiter {
+  private readonly hits = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(
+    private readonly maxRequests: number,
+    private readonly windowMs: number,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  check(key: string): { allowed: true } | { allowed: false; retryAfterSec: number } {
+    const t = this.now();
+    if (this.hits.size > 1000) {
+      for (const [k, v] of this.hits) {
+        if (v.resetAt <= t) this.hits.delete(k);
+      }
+    }
+
+    const entry = this.hits.get(key);
+    if (!entry || entry.resetAt <= t) {
+      this.hits.set(key, { count: 1, resetAt: t + this.windowMs });
+      return { allowed: true };
+    }
+
+    if (entry.count >= this.maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - t) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+
+    entry.count += 1;
+    return { allowed: true };
+  }
+}
+
+export async function scanPublicGithubRepo(opts: {
+  cloneUrl: string;
+  slug: string;
+  bloodBin: string;
+  signal: AbortSignal;
+}): Promise<Record<string, unknown>> {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodscan-gh-'));
+  const cloneDir = path.join(tmpBase, 'repo');
+
+  try {
+    await execFileAsync(
+      'git',
+      [
+        'clone',
+        '--depth=1',
+        '--single-branch',
+        '--config',
+        'core.symlinks=false',
+        '--',
+        opts.cloneUrl,
+        cloneDir,
+      ],
+      {
+        timeout: 20_000,
+        maxBuffer: 1024 * 1024,
+        signal: opts.signal,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      },
+    );
+
+    const { stdout } = await execFileAsync(opts.bloodBin, [cloneDir, '--json'], {
+      timeout: 15_000,
+      maxBuffer: 5 * 1024 * 1024,
+      signal: opts.signal,
+    });
+
+    const parsed = JSON.parse(stdout) as Record<string, unknown>;
+    parsed.root = opts.slug;
+    return parsed;
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+}

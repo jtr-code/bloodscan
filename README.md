@@ -33,7 +33,9 @@ npm test
 npm run dev
 ```
 
-Open the local Vite URL (`http://127.0.0.1:5173`) to scan `blood-prototype` or any directory inside your workspace root.
+Open the local Vite URL (`http://127.0.0.1:5173`) to scan local directories or public `https://github.com/<owner>/<repo>` URLs and export Markdown or client-ready HTML/PDF handover audit reports.
+
+Set `BLOODSCAN_CHECKOUT_URL` to link your Stripe Checkout Session for the Agency Audit Pass.
 
 ## CLI Usage
 

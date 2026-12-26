@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import type { ScanReport } from '../types';
+import { buildHtmlAuditReport, buildMarkdownReport, computeHealthScore } from './auditReport';
+
+const cleanReport: ScanReport = {
+  root: 'jtr-code/bloodscan',
+  duration_ms: 3,
+  total_files: 20,
+  total_lines: 1200,
+  total_bytes: 42000,
+  skipped_files: 0,
+  broken_links: [],
+  debt_items: [],
+  extensions: [{ ext: 'ts', files: 10, lines: 800, bytes: 28000 }],
+  largest_files: [{ path: 'src/App.tsx', lines: 200, bytes: 6000, ext: 'ts' }],
+};
+
+const riskyReport: ScanReport = {
+  ...cleanReport,
+  broken_links: [
+    { file: 'README.md', line: 5, text: '<script>x</script>', target: './dead.md' },
+  ],
+  debt_items: [
+    { file: 'src/api.ts', line: 12, kind: 'FIXME', text: '// FIXME: <img src=x onerror=alert(1)>' },
+    { file: 'src/ui.ts', line: 3, kind: 'TODO', text: '// TODO: cleanup' },
+  ],
+  largest_files: [{ path: 'src/monolith.ts', lines: 900, bytes: 32000, ext: 'ts' }],
+};
+
+describe('computeHealthScore', () => {
+  it('returns 100 / Grade A for a clean repository', () => {
+    expect(computeHealthScore(cleanReport)).toEqual({
+      score: 100,
+      grade: 'A',
+      brokenPenalty: 0,
+      debtPenalty: 0,
+      sizePenalty: 0,
+    });
+  });
+
+  it('deducts points for broken links, debt markers, and >500-line files', () => {
+    const res = computeHealthScore(riskyReport);
+    expect(res.score).toBeLessThan(90);
+    expect(res.brokenPenalty).toBeGreaterThan(0);
+    expect(res.debtPenalty).toBeGreaterThan(0);
+    expect(res.sizePenalty).toBeGreaterThan(0);
+  });
+});
+
+describe('audit report builders', () => {
+  it('builds a clean Markdown summary', () => {
+    const md = buildMarkdownReport(riskyReport);
+    expect(md).toContain('# BloodScan Audit Report');
+    expect(md).toContain('./dead.md');
+    expect(md).toContain('FIXME');
+  });
+
+  it('escapes untrusted repo text in downloadable HTML reports to prevent XSS', () => {
+    const html = buildHtmlAuditReport(riskyReport);
+    expect(html).not.toContain('<script>x</script>');
+    expect(html).not.toContain('<img src=x onerror=alert(1)>');
+    expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+  });
+});

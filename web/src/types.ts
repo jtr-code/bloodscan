@@ -47,5 +47,6 @@ export interface ConfigPreset {
 export interface ScanConfig {
   defaultRoot: string;
   allowRoot: string;
+  checkoutUrl?: string;
   presets: ConfigPreset[];
 }

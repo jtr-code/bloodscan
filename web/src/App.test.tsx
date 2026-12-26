@@ -52,7 +52,7 @@ const mockReport: ScanReport = {
   ],
 };
 
-function installFetchMock(scanImpl?: (body: string) => Promise<Response>) {
+function installFetchMock(scanImpl?: (body: string, url: string) => Promise<Response>) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input.toString();
     if (url.endsWith('/api/config')) {
@@ -61,8 +61,8 @@ function installFetchMock(scanImpl?: (body: string) => Promise<Response>) {
         headers: { 'Content-Type': 'application/json' },
       });
     }
-    if (url.endsWith('/api/scan')) {
-      if (scanImpl) return scanImpl(String(init?.body ?? ''));
+    if (url.endsWith('/api/scan') || url.endsWith('/api/scan-github')) {
+      if (scanImpl) return scanImpl(String(init?.body ?? ''), url);
       return new Response(JSON.stringify(mockReport), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -78,13 +78,13 @@ describe('App', () => {
     vi.restoreAllMocks();
   });
 
-  it('loads default config, runs initial Blood scan, and renders broken links and tabs', async () => {
+  it('loads default config, runs initial scan, and renders broken links and tabs', async () => {
     installFetchMock();
     render(<App />);
 
     expect(await screen.findByText('./missing-arch.md')).toBeInTheDocument();
     expect(screen.getByText('docs/guide.md:14')).toBeInTheDocument();
-    expect(screen.getByText('2 ms')).toBeInTheDocument();
+    expect(screen.getByText(/Grade B \(2 ms\)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: /Tech Debt/i }));
     expect(screen.getByText(/stream huge files incrementally/i)).toBeInTheDocument();
@@ -132,5 +132,32 @@ describe('App', () => {
       const lastBody = JSON.parse(String(scanCalls[scanCalls.length - 1][1]?.body));
       expect(lastBody.targetPath).toBe('/workspace/blood-prototype/engine');
     });
+  });
+
+  it('switches to Public GitHub URL mode and opens Export Audit modal', async () => {
+    const fetchMock = installFetchMock();
+    render(<App />);
+
+    await screen.findByText('./missing-arch.md');
+    fireEvent.click(screen.getByRole('button', { name: /Public GitHub URL/i }));
+    fireEvent.change(screen.getByLabelText(/Public GitHub repository URL/i), {
+      target: { value: 'https://github.com/vercel/next.js' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Audit GitHub Repo/i }));
+
+    await waitFor(() => {
+      const ghCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/api/scan-github'));
+      expect(ghCalls.length).toBe(1);
+      expect(JSON.parse(String(ghCalls[0][1]?.body))).toEqual({
+        repoUrl: 'https://github.com/vercel/next.js',
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Export Audit Report/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/Agency Audit Pass/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Continue with Free/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
