@@ -143,7 +143,6 @@ export default function App() {
   const [targetPath, setTargetPath] = useState('');
   const [githubUrl, setGithubUrl] = useState('https://github.com/jtr-code/bloodscan');
   const [presets, setPresets] = useState<ConfigPreset[]>([]);
-  const [checkoutUrl, setCheckoutUrl] = useState('');
   const [stripeCheckoutEnabled, setStripeCheckoutEnabled] = useState(false);
   const [agencyUnlocked, setAgencyUnlocked] = useState(false);
   const [unlockedBannerKey, setUnlockedBannerKey] = useState<string | null>(null);
@@ -151,6 +150,7 @@ export default function App() {
   const [report, setReport] = useState<ScanReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<ActiveTab>('links');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -271,16 +271,21 @@ export default function App() {
               if (payload.unlocked && payload.license) {
                 saveUnlockedLicense(payload.license);
                 setUnlockedBannerKey(payload.license);
+                setPaymentNotice(null);
                 window.history.replaceState({}, '', window.location.pathname);
               } else if (verifyRes.status === 202) {
-                setError('Payment is still confirming with Stripe. Reload in a few seconds to claim your Agency Pass license key.');
+                setPaymentNotice(
+                  'Payment is still confirming with Stripe. Reload in a few seconds to claim your Agency Pass license key.',
+                );
               }
             } else if (active) {
-              setError('Payment confirmation could not be verified yet. Refresh to retry while keeping your session ID.');
+              setPaymentNotice(
+                'Payment confirmation could not be verified yet. Refresh to retry while keeping your session ID.',
+              );
             }
           } catch {
             if (active) {
-              setError('Could not reach Stripe verification. Refresh to retry.');
+              setPaymentNotice('Could not reach Stripe verification. Refresh to retry.');
             }
           }
         } else {
@@ -316,7 +321,6 @@ export default function App() {
         setLocalScanEnabled(isLocalAllowed);
         setMode(nextMode);
         setPresets(cfg.presets ?? []);
-        setCheckoutUrl(cfg.checkoutUrl ?? '');
         setStripeCheckoutEnabled(Boolean(cfg.stripeCheckoutEnabled));
         setTargetPath(cfg.defaultRoot);
 
@@ -519,6 +523,18 @@ export default function App() {
         </div>
       )}
 
+      {paymentNotice && (
+        <div role="alert" className="alert-banner">
+          <div className="alert-left">
+            <AlertCircle size={17} strokeWidth={2} aria-hidden="true" />
+            <span>{paymentNotice}</span>
+          </div>
+          <button type="button" className="preset-pill" onClick={() => window.location.reload()}>
+            Check again
+          </button>
+        </div>
+      )}
+
       {error && (
         <div role="alert" className="alert-banner">
           <div className="alert-left">
@@ -629,6 +645,15 @@ export default function App() {
         </div>
 
         <div role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`}>
+          {report?.truncated && (
+            <div className="scan-live-banner" role="status">
+              <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+              <span>
+                Partial results: scan limit reached ({(report.broken_total ?? report.broken_links.length).toLocaleString()} broken links,{' '}
+                {(report.debt_total ?? report.debt_items.length).toLocaleString()} debt markers detected).
+              </span>
+            </div>
+          )}
           {loading && report && (
             <div className="scan-live-banner" role="status" aria-live="polite">
               <Loader2 size={14} strokeWidth={2.2} className="spin-icon" aria-hidden="true" />
@@ -730,7 +755,6 @@ export default function App() {
       {exportOpen && report && (
         <ExportModal
           report={report}
-          checkoutUrl={checkoutUrl}
           stripeCheckoutEnabled={stripeCheckoutEnabled}
           agencyUnlocked={agencyUnlocked}
           onLicenseUnlocked={(key) => {

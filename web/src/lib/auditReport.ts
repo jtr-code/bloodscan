@@ -8,15 +8,22 @@ export interface HealthScore {
   sizePenalty: number;
 }
 
+const NOT_PRODUCT_CODE =
+  /(^|\/)(tests?|__tests__|fixtures)\/|\.(test|spec)\.|_tests?\.\w+$|lock(\.json|\.yaml)?$|(^|\/)(CHANGELOG|History)\.md$/i;
+
 export function computeHealthScore(report: ScanReport): HealthScore {
   const brokenPenalty = Math.min(45, report.broken_links.length * 8);
 
-  const rawDebt = report.debt_items.reduce((acc, item) => {
-    return acc + (item.kind === 'FIXME' || item.kind === 'XXX' ? 4 : 1.5);
-  }, 0);
+  const rawDebt = report.debt_items
+    .filter((d) => !NOT_PRODUCT_CODE.test(d.file))
+    .reduce((acc, item) => {
+      return acc + (item.kind === 'FIXME' || item.kind === 'XXX' ? 4 : 1.5);
+    }, 0);
   const debtPenalty = Math.min(35, Math.round(rawDebt));
 
-  const oversizedCount = report.largest_files.filter((f) => f.lines > 500).length;
+  const oversizedCount = report.largest_files.filter(
+    (f) => f.lines > 500 && !NOT_PRODUCT_CODE.test(f.path),
+  ).length;
   const sizePenalty = Math.min(20, oversizedCount * 5);
 
   const score = Math.max(0, 100 - brokenPenalty - debtPenalty - sizePenalty);
@@ -55,6 +62,11 @@ export function buildMarkdownReport(report: ScanReport): string {
     `- **Broken Markdown Links:** ${report.broken_links.length}`,
     `- **Tech Debt Markers:** ${report.debt_items.length}`,
     `- **Scan Duration:** ${report.duration_ms} ms`,
+    ...(report.truncated
+      ? [
+          `- **Partial Report:** scan limits reached (${report.broken_total ?? report.broken_links.length} broken links, ${report.debt_total ?? report.debt_items.length} debt markers found)`,
+        ]
+      : []),
     '',
   ];
 
@@ -96,6 +108,9 @@ export function buildHtmlAuditReport(
   const agencyPass = opts.agencyPass === true;
   const health = computeHealthScore(report);
   const generated = new Date().toISOString().slice(0, 10);
+  const partialNote = report.truncated
+    ? `<p class="meta">Partial report: showing ${report.broken_links.length} of ${report.broken_total ?? report.broken_links.length} broken links and ${report.debt_items.length} of ${report.debt_total ?? report.debt_items.length} debt markers found before the scan limit.</p>`
+    : '';
   const clientLine =
     agencyPass && preparedFor.trim()
       ? `<p class="meta">Prepared for <strong>${escapeHtml(preparedFor.trim())}</strong> · ${generated}</p>`
@@ -177,6 +192,7 @@ export function buildHtmlAuditReport(
 <body>
   <h1>Codebase Handover Audit</h1>
   ${clientLine}
+  ${partialNote}
   <p class="meta">Repository: <code>${escapeHtml(report.root)}</code></p>
   <div class="summary">
     <div><div class="k">Health Score</div><div class="v">${health.score}/100 (${health.grade})</div></div>

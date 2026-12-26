@@ -32,6 +32,9 @@ test "scan report encodes to json" {
         debt_items: [],
         extensions: [ExtStat { ext: "md", files: 1, lines: 10, bytes: 120 }],
         largest_files: [FileStat { path: "README.md", lines: 10, bytes: 120, ext: "md" }],
+        broken_total: 0,
+        debt_total: 0,
+        truncated: false,
     }
     let encoded = std.json.encode(report)
     assert encoded.contains("\"root\":\"/tmp/demo\"")

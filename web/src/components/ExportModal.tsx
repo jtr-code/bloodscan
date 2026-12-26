@@ -9,7 +9,6 @@ import type { ScanReport } from '../types';
 
 interface ExportModalProps {
   report: ScanReport;
-  checkoutUrl: string;
   stripeCheckoutEnabled: boolean;
   agencyUnlocked: boolean;
   onLicenseUnlocked: (licenseKey: string) => void;
@@ -44,7 +43,6 @@ async function closeTopLayer(dialog: HTMLDialogElement) {
 
 export function ExportModal({
   report,
-  checkoutUrl,
   stripeCheckoutEnabled,
   agencyUnlocked,
   onLicenseUnlocked,
@@ -289,16 +287,6 @@ export function ExportModal({
                     <Printer size={14} strokeWidth={2} aria-hidden="true" />
                     <span>{checkoutBusy ? 'Redirecting…' : 'Get Agency Pass ($49)'}</span>
                   </button>
-                ) : checkoutUrl ? (
-                  <a
-                    href={checkoutUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="scan-btn"
-                  >
-                    <Printer size={14} strokeWidth={2} aria-hidden="true" />
-                    <span>Get Agency Pass ($49)</span>
-                  </a>
                 ) : (
                   <span className="upgrade-hint">
                     Online Agency Pass checkout is not enabled on this host.

@@ -44,6 +44,9 @@ pub struct ScanReport {
     pub debt_items: Vec<DebtItem>,
     pub extensions: Vec<ExtStat>,
     pub largest_files: Vec<FileStat>,
+    pub broken_total: u64,
+    pub debt_total: u64,
+    pub truncated: bool,
 }
 
 pub fn is_ignored_dir(name: str) -> bool {

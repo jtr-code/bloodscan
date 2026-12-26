@@ -315,4 +315,50 @@ describe('App', () => {
     expect(await screen.findByText(/Agency Audit Pass Active/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Download White-Label HTML/i })).toBeInTheDocument();
   });
+
+  it('preserves pending Stripe paymentNotice across initial scan and displays partial banner when truncated', async () => {
+    window.history.replaceState({}, '', '/?checkout=success&session_id=cs_test_pending_12345');
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.startsWith('/api/checkout/session')) {
+          return new Response(JSON.stringify({ unlocked: false, paymentStatus: 'unpaid' }), {
+            status: 202,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/api/config')) {
+          return new Response(
+            JSON.stringify({
+              localScanEnabled: false,
+              defaultMode: 'github',
+              defaultRoot: '',
+              allowRoot: '',
+              presets: [],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/api/scan-github')) {
+          return new Response(
+            JSON.stringify({
+              ...mockReport,
+              truncated: true,
+              broken_total: 2500,
+              debt_total: 3100,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      });
+
+      render(<App />);
+      expect(await screen.findByText(/2,500 broken links/i)).toBeInTheDocument();
+      expect(screen.getByText(/Payment is still confirming with Stripe/i)).toBeInTheDocument();
+      expect(window.location.search).toContain('session_id=cs_test_pending_12345');
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

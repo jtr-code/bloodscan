@@ -37,6 +37,9 @@ export interface ScanReport {
   debt_items: DebtItem[];
   extensions: ExtStat[];
   largest_files: FileStat[];
+  broken_total?: number;
+  debt_total?: number;
+  truncated?: boolean;
 }
 
 export interface ConfigPreset {

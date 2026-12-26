@@ -90,5 +90,15 @@ describe('audit report builders', () => {
     expect(proHtml).not.toContain('BloodScan Free Preview');
     expect(proHtml).toContain('Prepared for <strong>Acme Client</strong>');
     expect(proHtml).toContain('./missing-19.md');
+    expect(proHtml).toContain('<title>Handover Audit — Acme Client</title>');
+
+    const partialMd = buildMarkdownReport({
+      ...cleanReport,
+      truncated: true,
+      broken_total: 2400,
+      debt_total: 3100,
+    });
+    expect(partialMd).toContain('Partial Report');
+    expect(partialMd).toContain('2400 broken links');
   });
 });

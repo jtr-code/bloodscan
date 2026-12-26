@@ -177,6 +177,21 @@ export function cleanupStaleTempDirs(maxAgeMs = 120_000, baseDir = os.tmpdir()):
   return removed;
 }
 
+/** Total size on disk inside temp dir (including .git pack data during clone). */
+export function treeBytes(dir: string): number {
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) total += treeBytes(full);
+      else if (entry.isFile()) total += fs.lstatSync(full).size;
+    }
+  } catch {
+    // git renames temp packfiles mid-walk; next tick captures updated sizes.
+  }
+  return total;
+}
+
 function measureDirWithinQuota(rootDir: string, maxBytes: number, maxFiles: number): { bytes: number; files: number } {
   let bytes = 0;
   let files = 0;
@@ -354,13 +369,16 @@ export async function scanPublicGithubRepo(opts: {
   const cloneDir = path.join(tmpBase, 'repo');
 
   try {
+    const quota = new AbortController();
+    const watchdog = setInterval(() => {
+      if (treeBytes(tmpBase) > MAX_CLONE_CHECKOUT_BYTES) quota.abort();
+    }, 250);
     await execDetachedGroup(
       'git',
       [
         'clone',
         '--depth=1',
         '--single-branch',
-        '--filter=blob:limit=5m',
         '--config',
         'core.symlinks=false',
         '--',
@@ -370,10 +388,17 @@ export async function scanPublicGithubRepo(opts: {
       {
         timeoutMs: CLONE_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
-        signal: opts.signal,
+        signal: opts.signal ? AbortSignal.any([opts.signal, quota.signal]) : quota.signal,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       },
-    );
+    )
+      .catch((err) => {
+        if (!quota.signal.aborted) throw err;
+        throw Object.assign(new Error('Repository exceeds the 150 MiB download limit.'), {
+          code: 'REPO_QUOTA_EXCEEDED',
+        });
+      })
+      .finally(() => clearInterval(watchdog));
 
     measureDirWithinQuota(cloneDir, MAX_CLONE_CHECKOUT_BYTES, MAX_CLONE_FILES);
 

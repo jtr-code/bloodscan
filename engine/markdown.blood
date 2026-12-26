@@ -157,7 +157,7 @@ priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
         let close_paren: Option<u64> = .None
         let depth: u64 = 1
         let k = cb + 2
-        while k < n {
+        while k < n && k < cb + 514 {
             let bk = line.byte(k)
             if bk == 40 {
                 depth += 1
@@ -171,7 +171,8 @@ priv fn parse_line_links(line_no: u64, line: str, mut out: Vec<ExtractedLink>) {
             k += 1
         }
         let .Some(cp) = close_paren else {
-            break
+            i = cb + 2
+            continue
         }
         let text = line[(i + 1)..cb].trim().clone()
         let raw_target = line[(cb + 2)..cp].clone()

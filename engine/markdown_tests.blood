@@ -105,3 +105,9 @@ test "extract_links handles thousands of unclosed brackets in linear time" {
     let links = extract_links(bad_line)
     assert links.len() == 0
 }
+
+test "an unbalanced paren does not hide later links" {
+    let links = extract_links("[a](foo_(bar) and [gone](missing.md)")
+    assert links.len() == 1
+    assert links[0].target == "missing.md"
+}

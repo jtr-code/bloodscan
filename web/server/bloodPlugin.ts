@@ -101,10 +101,10 @@ function isJsonContentType(req: IncomingMessage): boolean {
 
 function getClientIp(req: IncomingMessage, trustProxy: boolean): string {
   if (trustProxy) {
-    for (const hdr of ['fly-client-ip', 'cf-connecting-ip'] as const) {
-      const val = req.headers[hdr];
-      if (typeof val === 'string' && val.trim()) return val.trim();
-    }
+    // Only trust a host-specific header when explicitly configured (prevents spoofing).
+    const name = process.env.BLOODSCAN_CLIENT_IP_HEADER?.trim().toLowerCase();
+    const val = name ? req.headers[name] : undefined;
+    if (typeof val === 'string' && val.trim()) return val.trim();
     const xff = req.headers['x-forwarded-for'];
     if (typeof xff === 'string') {
       const hops = xff.split(',').map((s) => s.trim()).filter(Boolean);
@@ -223,18 +223,16 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       return cachedEngineHealth.ok;
     }
 
-    let ok = true;
+    // Execute a real JSON probe against an empty dir so wrong-arch / broken binaries fail cleanly.
+    let ok = false;
+    const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodscan-probe-'));
     try {
-      fs.accessSync(opts.bloodBin, fs.constants.X_OK);
-      await execFileAsync(opts.bloodBin, [path.join(os.tmpdir(), 'bloodscan-nonexistent-probe')], {
-        timeout: 2_000,
-      });
-    } catch (err) {
-      const code = (err as { code?: string }).code;
-      // Exit status >= 1 is valid binary execution on missing path; ENOENT/ENOEXEC/EACCES is broken.
-      if (code === 'ENOENT' || code === 'ENOEXEC' || code === 'EACCES') {
-        ok = false;
-      }
+      const { stdout } = await execFileAsync(opts.bloodBin, [probeDir, '--json'], { timeout: 5_000 });
+      ok = typeof (JSON.parse(stdout) as { total_files?: unknown }).total_files === 'number';
+    } catch {
+      ok = false;
+    } finally {
+      fs.rmSync(probeDir, { recursive: true, force: true });
     }
     cachedEngineHealth = { mtimeMs: st.mtimeMs, checkedAt: now, ok };
     return ok;

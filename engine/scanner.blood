@@ -23,6 +23,9 @@ priv struct WalkState {
     skipped_files: u64,
     broken_links: Vec<bloodscan.types.BrokenLink>,
     debt_items: Vec<bloodscan.types.DebtItem>,
+    broken_total: u64,
+    debt_total: u64,
+    truncated: bool,
     ext_map: Map<str, ExtAcc>,
     all_files: Vec<bloodscan.types.FileStat>,
 }
@@ -87,6 +90,7 @@ priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs 
 
     let found_debt = bloodscan.debt.scan_lines(rel_path, content)
     for d in move found_debt {
+        state.debt_total += 1
         if state.debt_items.len() < max_findings() {
             state.debt_items.push(move d)
         }
@@ -95,6 +99,7 @@ priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs 
     if ext == "md" || ext == "markdown" {
         let broken = bloodscan.markdown.scan_markdown_file(state.root, rel_path, content)
         for b in move broken {
+            state.broken_total += 1
             if state.broken_links.len() < max_findings() {
                 state.broken_links.push(move b)
             }
@@ -122,7 +127,10 @@ priv fn walk_dir(
     entries.sort_by { (a: std.sys.DirEntry, b: std.sys.DirEntry) -> Ordering => a.name.cmp(b.name) }
 
     for entry in entries {
-        if budget_exhausted(state) { break }
+        if budget_exhausted(state) {
+            state.truncated = true
+            break
+        }
         if entry.kind is .Symlink || entry.kind is .Other {
             continue
         }
@@ -158,6 +166,9 @@ pub fn scan_repo(root: str) -> bloodscan.types.ScanReport needs { std.sys.Fs } f
         skipped_files: 0,
         broken_links: [],
         debt_items: [],
+        broken_total: 0,
+        debt_total: 0,
+        truncated: false,
         ext_map: Map.new(),
         all_files: [],
     }
@@ -188,6 +199,10 @@ pub fn scan_repo(root: str) -> bloodscan.types.ScanReport needs { std.sys.Fs } f
     let end_ns = std.perf.now_ns()
     let duration_ms = if end_ns >= start_ns { (end_ns - start_ns) / 1_000_000 } else { 0 }
 
+    let truncated = state.truncated
+        || state.broken_total > max_findings()
+        || state.debt_total > max_findings()
+
     bloodscan.types.ScanReport {
         root: norm_root,
         duration_ms,
@@ -199,5 +214,8 @@ pub fn scan_repo(root: str) -> bloodscan.types.ScanReport needs { std.sys.Fs } f
         debt_items: move state.debt_items,
         extensions,
         largest_files,
+        broken_total: state.broken_total,
+        debt_total: state.debt_total,
+        truncated,
     }
 }
