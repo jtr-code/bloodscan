@@ -1,9 +1,9 @@
 import { CheckCircle2, Download, FileText, KeyRound, Lock, Printer, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  analyzeAudit,
   buildHtmlAuditReport,
   buildMarkdownReport,
-  computeHealthScore,
 } from '../lib/auditReport';
 import type { ScanReport } from '../types';
 
@@ -56,7 +56,7 @@ export function ExportModal({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedOutsideRef = useRef(false);
   const titleId = useId();
-  const health = computeHealthScore(report);
+  const health = analyzeAudit(report);
 
   const requestClose = () => {
     const dialog = dialogRef.current;

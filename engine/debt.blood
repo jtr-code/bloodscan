@@ -29,50 +29,69 @@ priv fn is_upper_alnum(b: u8) -> bool {
     (b >= 65 && b <= 90) || (b >= 48 && b <= 57)
 }
 
-priv fn has_secret_token_after(line: str, needle: str, min_tail: u64, upper_only: bool) -> bool {
-    let pos = line.find_from(needle, 0) catch { NotFound { .. } => return false }
-    if pos > 0 && is_ident_byte(line.byte(pos - 1)) { return false }
-    let start = pos + needle.len()
-    let count: u64 = 0
-    let i = start
-    while i < line.len() {
-        let b = line.byte(i)
-        let ok = if upper_only { is_upper_alnum(b) } else { is_ident_byte(b) }
-        if !ok { break }
-        count += 1
-        i += 1
+// Scan every occurrence on a line so an early placeholder cannot mask a real secret later on the same line.
+priv fn has_token(line: str, needle: str, min_tail: u64, upper_only: bool, dashes: bool) -> bool {
+    loop (from: u64 = 0) {
+        if from >= line.len() { return false }
+        let pos = line.find_from(needle, from) catch { NotFound { .. } => return false }
+        if pos == 0 || !is_ident_byte(line.byte(pos - 1)) {
+            let count: u64 = 0
+            let i = pos + needle.len()
+            while i < line.len() && count < min_tail {
+                let b = line.byte(i)
+                let ok = if upper_only { is_upper_alnum(b) } else { is_ident_byte(b) || (dashes && b == 45) }
+                if !ok { break }
+                count += 1
+                i += 1
+            }
+            if count >= min_tail { return true }
+        }
+        continue(pos + 1)
     }
-    count >= min_tail
+}
+
+pub fn is_test_path(rel_file: str) -> bool {
+    rel_file.starts_with("test/") || rel_file.contains("/test/")
+        || rel_file.starts_with("tests/") || rel_file.contains("/tests/")
+        || rel_file.starts_with("__tests__/") || rel_file.contains("/__tests__/")
+        || rel_file.starts_with("fixtures/") || rel_file.contains("/fixtures/")
+        || rel_file.contains(".test.") || rel_file.contains(".spec.")
+        || rel_file.contains("_test.") || rel_file.contains("_tests.")
 }
 
 priv fn is_secret_excluded_path(rel_file: str) -> bool {
-    rel_file.ends_with(".md")
-        || rel_file.ends_with(".markdown")
-        || rel_file.ends_with(".example")
-        || rel_file.ends_with(".sample")
-        || rel_file.ends_with(".template")
-        || rel_file.contains("test")
-        || rel_file.contains("spec")
-        || rel_file.contains("fixture")
+    let lower = rel_file.lower()
+    is_test_path(lower)
+        || lower.ends_with(".example")
+        || lower.ends_with(".sample")
+        || lower.ends_with(".template")
 }
 
 priv fn detect_secret_summary(line: str) -> Option<str> {
-    if has_secret_token_after(line, "sk_live_", 16, false) {
+    if has_token(line, "sk_live_", 16, false, false) {
         return .Some("[REDACTED] Live secret key pattern detected (sk_live_...)")
     }
-    if has_secret_token_after(line, "rk_live_", 16, false) {
+    if has_token(line, "rk_live_", 16, false, false) {
         return .Some("[REDACTED] Restricted live key pattern detected (rk_live_...)")
     }
-    if has_secret_token_after(line, "ghp_", 20, false) {
-        return .Some("[REDACTED] GitHub personal access token detected (ghp_...)")
+    if has_token(line, "ghp_", 20, false, false) || has_token(line, "github_pat_", 30, false, false) {
+        return .Some("[REDACTED] GitHub access token detected")
     }
-    if has_secret_token_after(line, "AKIA", 16, true) {
+    if has_token(line, "sk-ant-", 30, false, true) || has_token(line, "sk-proj-", 30, false, true) {
+        return .Some("[REDACTED] AI provider API key detected")
+    }
+    if has_token(line, "AIza", 30, false, true) {
+        return .Some("[REDACTED] Google API key detected (AIza...)")
+    }
+    if has_token(line, "xoxb-", 20, false, true) {
+        return .Some("[REDACTED] Slack bot token detected (xoxb-...)")
+    }
+    if has_token(line, "AKIA", 16, true, false) {
         return .Some("[REDACTED] AWS access key ID detected (AKIA...)")
     }
     let pem_a = "-----BEGIN"
     let pem_b = "PRIVATE KEY-----"
-    let has_pem_head = line.contains("${pem_a} ") && line.contains(pem_b)
-    if has_pem_head {
+    if line.contains("${pem_a} ") && line.contains(pem_b) {
         return .Some("[REDACTED] Private key header detected")
     }
     .None
@@ -104,23 +123,26 @@ pub fn scan_lines(rel_file: str, content: str) -> Vec<bloodscan.types.DebtItem> 
     let line_no: u64 = 0
     for line in content.lines() {
         line_no += 1
+        let secret = detect_secret_summary(line)
         if check_secrets {
-            if detect_secret_summary(line) is .Some(msg) {
+            if secret is .Some(msg) {
                 items.push(bloodscan.types.DebtItem {
                     file: rel_file.clone(),
                     line: line_no,
                     kind: "SECRET",
-                    text: msg,
+                    text: msg.clone(),
                 })
                 continue
             }
         }
         if classify_line(line) is .Some(kind) {
+            // Never echo raw key material in TODO/comment findings even inside test/example files.
+            let text = if secret is .Some(msg) { msg.clone() } else { trim_snippet(line) }
             items.push(bloodscan.types.DebtItem {
                 file: rel_file.clone(),
                 line: line_no,
                 kind,
-                text: trim_snippet(line),
+                text,
             })
         }
     }

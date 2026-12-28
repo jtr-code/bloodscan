@@ -71,8 +71,7 @@ priv fn update_handover_flags(mut state: WalkState, rel_path: str) {
     if lower.starts_with(".github/workflows/") || lower == ".gitlab-ci.yml" || lower.starts_with(".circleci/") {
         state.handover.has_ci = true
     }
-    if lower.contains("_test.") || lower.contains("_tests.") || lower.contains(".test.")
-        || lower.contains(".spec.") || lower.starts_with("tests/") || lower.contains("/tests/") {
+    if bloodscan.debt.is_test_path(lower) {
         state.handover.has_tests = true
     }
     if lower == "package-lock.json" || lower == "pnpm-lock.yaml" || lower == "yarn.lock"
@@ -82,8 +81,17 @@ priv fn update_handover_flags(mut state: WalkState, rel_path: str) {
     }
 }
 
+priv fn is_env_file(rel_path: str, name: str) -> bool {
+    rel_path == name || rel_path.ends_with("/${name}")
+}
+
 priv fn is_committed_dotenv(rel_path: str) -> bool {
-    rel_path == ".env" || rel_path.ends_with("/.env")
+    let lower = rel_path.lower()
+    !bloodscan.debt.is_test_path(lower)
+        && (is_env_file(lower, ".env")
+            || is_env_file(lower, ".env.local")
+            || is_env_file(lower, ".env.production")
+            || is_env_file(lower, ".env.production.local"))
 }
 
 priv fn has_nul_byte(bytes: [u8]) -> bool {
@@ -148,7 +156,7 @@ priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs 
     if is_committed_dotenv(rel_path) {
         state.debt_total += 1
         state.handover.exposed_secrets += 1
-        if state.debt_items.len() < max_findings() {
+        if state.debt_items.len() < max_findings() || state.handover.exposed_secrets <= 200 {
             state.debt_items.push(bloodscan.types.DebtItem {
                 file: rel_path.clone(),
                 line: 1,
@@ -164,7 +172,10 @@ priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs 
         if d.kind == "SECRET" {
             state.handover.exposed_secrets += 1
         }
-        if state.debt_items.len() < max_findings() {
+        // Keep dedicated room for secrets so heavy TODO backlogs never hide leaked keys.
+        if state.debt_items.len() < max_findings()
+            || (d.kind == "SECRET" && state.handover.exposed_secrets <= 200)
+        {
             state.debt_items.push(move d)
         }
     }

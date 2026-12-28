@@ -124,11 +124,30 @@ describe('audit report builders', () => {
     const audit = analyzeAudit(secretReport);
     expect(audit.verdict).toBe('Fix Blockers First');
     expect(audit.secretPenalty).toBe(25);
+    expect(audit.score).toBeLessThanOrEqual(59);
     expect(audit.remediation[0]?.priority).toBe('P0');
+
+    const truncatedCleanAudit = analyzeAudit({
+      ...cleanReport,
+      truncated: true,
+      handover: {
+        has_readme: true,
+        has_license: true,
+        has_env_example: true,
+        has_ci: true,
+        has_tests: true,
+        has_lockfile: true,
+        exposed_secrets: 0,
+      },
+    });
+    expect(truncatedCleanAudit.verdict).toBe('Needs Cleanup');
+    expect(truncatedCleanAudit.checklist.find((c) => c.id === 'secrets')?.status).toBe('warn');
+    expect(truncatedCleanAudit.checklist.find((c) => c.id === 'links')?.status).toBe('warn');
 
     const execHtml = buildHtmlAuditReport(secretReport, 'ClientCo', { agencyPass: true });
     expect(execHtml).toContain('Executive Remediation Plan');
     expect(execHtml).toContain('Handover Readiness Checklist');
     expect(execHtml).toContain('Scope &amp; Methodology');
+    expect(execHtml).toContain('does not scan git history');
   });
 });

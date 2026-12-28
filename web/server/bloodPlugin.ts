@@ -436,6 +436,8 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
 
     let pendingScan = inflightGithubScans.get(parsed.slug);
     if (!pendingScan) {
+      // Check per-IP limit first so blocked clients cannot exhaust the shared global quota.
+      if (!enforceRateLimit(cloneLimiter, req, res, requestId)) return;
       const globalCheck = globalCloneLimiter.check('global');
       if (!globalCheck.allowed) {
         res.setHeader('Retry-After', String(globalCheck.retryAfterSec));
@@ -447,7 +449,6 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
         );
         return;
       }
-      if (!enforceRateLimit(cloneLimiter, req, res, requestId)) return;
 
       const releaseGate = cloneGate.tryAcquire();
       if (!releaseGate) {

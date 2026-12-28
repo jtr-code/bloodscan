@@ -77,15 +77,15 @@ export function analyzeAudit(report: ScanReport): AuditAnalysis {
     : 0;
   const hygienePenalty = Math.min(12, missingEssentialCount * 3);
 
-  const score = Math.max(
-    0,
-    100 - secretPenalty - brokenPenalty - debtPenalty - sizePenalty - hygienePenalty,
-  );
+  const rawScore =
+    100 - secretPenalty - brokenPenalty - debtPenalty - sizePenalty - hygienePenalty;
+  // A single exposed secret fails handover readiness (<= 59).
+  const score = Math.max(0, secretCount > 0 ? Math.min(59, rawScore) : rawScore);
   const grade = scoreToGrade(score);
   const verdict: AuditAnalysis['verdict'] =
     secretCount > 0 || score < 60
       ? 'Fix Blockers First'
-      : score >= 85 && brokenTotal === 0
+      : score >= 85 && brokenTotal === 0 && !report.truncated
         ? 'Ready for Handover'
         : 'Needs Cleanup';
 
@@ -161,6 +161,15 @@ export function analyzeAudit(report: ScanReport): AuditAnalysis {
         ]
       : []),
   ];
+
+  if (report.truncated) {
+    for (const item of checklist) {
+      if ((item.id === 'secrets' || item.id === 'links') && item.status === 'pass') {
+        item.status = 'warn';
+        item.detail = 'Nothing found in scanned subset; repository scan limits were reached.';
+      }
+    }
+  }
 
   const remediation: RemediationItem[] = [];
   if (secretCount > 0) {
@@ -449,7 +458,7 @@ export function buildHtmlAuditReport(
   <h2>Largest Files</h2>
   <table><thead><tr><th>Path</th><th>Ext</th><th class="num">Lines</th></tr></thead><tbody>${fileRows}</tbody></table>
   <h2>Scope &amp; Methodology</h2>
-  <p class="meta">Scanned ${report.total_files.toLocaleString()} UTF-8 text files (${report.skipped_files.toLocaleString()} binary, symlink, or oversized &gt;2 MiB files skipped). Penalizes broken relative Markdown links (-${audit.brokenPenalty}), exposed credentials (-${audit.secretPenalty}), non-test debt density (-${audit.debtPenalty}), modules &gt;500 lines (-${audit.sizePenalty}), and missing baseline handover files (-${audit.hygienePenalty}).</p>
+  <p class="meta">Scanned ${report.total_files.toLocaleString()} UTF-8 text files (${report.skipped_files.toLocaleString()} binary, symlink, or oversized &gt;2 MiB files skipped). Secret detection checks current working-tree file patterns only and does not scan git history. Penalizes broken relative Markdown links (-${audit.brokenPenalty}), exposed credentials (-${audit.secretPenalty}), non-test debt density (-${audit.debtPenalty}), modules &gt;500 lines (-${audit.sizePenalty}), and missing baseline handover files (-${audit.hygienePenalty}).</p>
   ${footerBanner}
 </body>
 </html>`;
