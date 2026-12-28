@@ -55,18 +55,23 @@ export class FixedWindowRateLimiter {
     private readonly maxRequests: number,
     private readonly windowMs: number,
     private readonly now: () => number = () => Date.now(),
+    private readonly maxEntries = 10_000,
   ) {}
 
   check(key: string): { allowed: true } | { allowed: false; retryAfterSec: number } {
     const t = this.now();
-    if (this.hits.size > 1000) {
-      for (const [k, v] of this.hits) {
-        if (v.resetAt <= t) this.hits.delete(k);
-      }
-    }
-
     const entry = this.hits.get(key);
     if (!entry || entry.resetAt <= t) {
+      if (this.hits.size >= this.maxEntries) {
+        for (const [k, v] of this.hits) {
+          if (v.resetAt <= t) this.hits.delete(k);
+        }
+        while (this.hits.size >= this.maxEntries) {
+          const oldest = this.hits.keys().next().value;
+          if (oldest === undefined) break;
+          this.hits.delete(oldest);
+        }
+      }
       this.hits.set(key, { count: 1, resetAt: t + this.windowMs });
       return { allowed: true };
     }
@@ -76,7 +81,9 @@ export class FixedWindowRateLimiter {
       return { allowed: false, retryAfterSec };
     }
 
+    this.hits.delete(key);
     entry.count += 1;
+    this.hits.set(key, entry);
     return { allowed: true };
   }
 }
@@ -153,6 +160,7 @@ const GITHUB_SCAN_TIMEOUT_MS = 30_000;
 const GITHUB_SCAN_MAX_BUFFER = 15 * 1024 * 1024;
 const MAX_CLONE_CHECKOUT_BYTES = 150 * 1024 * 1024;
 const MAX_CLONE_FILES = 25_000;
+const activeTempDirs = new Set<string>();
 
 export function cleanupStaleTempDirs(maxAgeMs = 120_000, baseDir = os.tmpdir()): number {
   let removed = 0;
@@ -161,6 +169,7 @@ export function cleanupStaleTempDirs(maxAgeMs = 120_000, baseDir = os.tmpdir()):
     for (const name of fs.readdirSync(baseDir)) {
       if (!name.startsWith('bloodscan-gh-')) continue;
       const full = path.join(baseDir, name);
+      if (activeTempDirs.has(full)) continue;
       try {
         const st = fs.lstatSync(full);
         if (st.isDirectory() && now - st.mtimeMs > maxAgeMs) {
@@ -366,6 +375,7 @@ export async function scanPublicGithubRepo(opts: {
   signal?: AbortSignal;
 }): Promise<Record<string, unknown>> {
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodscan-gh-'));
+  activeTempDirs.add(tmpBase);
   const cloneDir = path.join(tmpBase, 'repo');
 
   try {
@@ -400,6 +410,11 @@ export async function scanPublicGithubRepo(opts: {
       })
       .finally(() => clearInterval(watchdog));
 
+    if (treeBytes(tmpBase) > MAX_CLONE_CHECKOUT_BYTES) {
+      throw Object.assign(new Error('Repository exceeds the 150 MiB download limit.'), {
+        code: 'REPO_QUOTA_EXCEEDED',
+      });
+    }
     measureDirWithinQuota(cloneDir, MAX_CLONE_CHECKOUT_BYTES, MAX_CLONE_FILES);
 
     const usePrlimit = process.platform === 'linux' && fs.existsSync('/usr/bin/prlimit');
@@ -418,6 +433,7 @@ export async function scanPublicGithubRepo(opts: {
     parsed.root = opts.slug;
     return parsed;
   } finally {
+    activeTempDirs.delete(tmpBase);
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 }

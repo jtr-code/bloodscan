@@ -50,6 +50,15 @@ describe('FixedWindowRateLimiter', () => {
     now += 61_000;
     expect(limiter.check('127.0.0.1').allowed).toBe(true);
   });
+
+  it('evicts oldest keys cleanly to enforce maxEntries memory ceiling', () => {
+    const limiter = new FixedWindowRateLimiter(1, 60_000, () => 1000, 2);
+    expect(limiter.check('ip-1').allowed).toBe(true);
+    expect(limiter.check('ip-2').allowed).toBe(true);
+    expect(limiter.check('ip-3').allowed).toBe(true); // evicts ip-1 to stay within cap
+    expect(limiter.check('ip-2').allowed).toBe(false);
+    expect(limiter.check('ip-1').allowed).toBe(true);
+  });
 });
 
 describe('classifyGithubScanError', () => {

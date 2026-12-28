@@ -29,6 +29,9 @@ describe('stripeLicense', () => {
     expect(verifyAgencyLicense(`${token}tampered`, secret)).toEqual({ valid: false });
     expect(verifyAgencyLicense(token, 'wrong_secret')).toEqual({ valid: false });
     expect(verifyAgencyLicense('invalid-token', secret)).toEqual({ valid: false });
+    expect(verifyAgencyLicense(signAgencyLicense('bad-sid', secret, 100), secret)).toEqual({ valid: false });
+    expect(verifyAgencyLicense(signAgencyLicense('cs_test_12345', secret, -5), secret)).toEqual({ valid: false });
+    expect(verifyAgencyLicense('BSPRO.' + 'x'.repeat(520), secret)).toEqual({ valid: false });
   });
 
   it('creates dynamic Checkout Session with product metadata and no hardcoded payment_method_types', async () => {
@@ -89,6 +92,18 @@ describe('stripeLicense', () => {
     );
     expect(wrongPrice.status).toBe('invalid');
 
+    const missingLineItems = await retrieveAndValidateAgencySession(
+      makeStripeWithSession({
+        id: 'cs_missing_items',
+        payment_status: 'paid',
+        mode: 'payment',
+        metadata: { product: AGENCY_PRODUCT_TAG },
+      }),
+      'cs_missing_items',
+      'price_agency_49',
+    );
+    expect(missingLineItems.status).toBe('invalid');
+
     const validPurchase = await retrieveAndValidateAgencySession(
       makeStripeWithSession({
         id: 'cs_ok',
@@ -103,17 +118,22 @@ describe('stripeLicense', () => {
     expect(validPurchase.status).toBe('paid');
   });
 
-  it('verifies webhooks, requires agency product metadata + payment_status=paid, and handles async failures', () => {
+  it('verifies webhooks authoritatively (including expectedPriceId fail-closed) and handles async failures', async () => {
     const store = createFulfilledSessionStore();
 
-    const makeWebhookStripe = (event: unknown) =>
+    const makeWebhookStripe = (event: unknown, retrievedSession?: unknown) =>
       ({
         webhooks: {
           constructEvent: vi.fn().mockReturnValue(event),
         },
+        checkout: {
+          sessions: {
+            retrieve: vi.fn().mockResolvedValue(retrievedSession),
+          },
+        },
       }) as unknown as Stripe;
 
-    const unrelatedRes = processStripeWebhook({
+    const unrelatedRes = await processStripeWebhook({
       stripe: makeWebhookStripe({
         type: 'checkout.session.completed',
         data: { object: { id: 'cs_other', mode: 'payment', payment_status: 'paid', metadata: {} } },
@@ -122,12 +142,44 @@ describe('stripeLicense', () => {
       signature: 'sig',
       webhookSecret: 'whsec_test',
       licenseSecret: secret,
+      expectedPriceId: 'price_agency_49',
       store,
     });
     expect(unrelatedRes).toEqual({ handled: true, action: 'ignored', sessionId: 'cs_other' });
     expect(store.hasPaid('cs_other')).toBe(false);
 
-    const pendingRes = processStripeWebhook({
+    const wrongPriceWebhook = await processStripeWebhook({
+      stripe: makeWebhookStripe(
+        {
+          type: 'checkout.session.completed',
+          data: {
+            object: {
+              id: 'cs_wrong_price',
+              mode: 'payment',
+              payment_status: 'paid',
+              metadata: { product: AGENCY_PRODUCT_TAG },
+            },
+          },
+        },
+        {
+          id: 'cs_wrong_price',
+          mode: 'payment',
+          payment_status: 'paid',
+          metadata: { product: AGENCY_PRODUCT_TAG },
+          line_items: { data: [{ price: { id: 'price_cheap_5' }, quantity: 1 }] },
+        },
+      ),
+      rawBody: Buffer.from('{}'),
+      signature: 'sig',
+      webhookSecret: 'whsec_test',
+      licenseSecret: secret,
+      expectedPriceId: 'price_agency_49',
+      store,
+    });
+    expect(wrongPriceWebhook).toEqual({ handled: true, action: 'ignored', sessionId: 'cs_wrong_price' });
+    expect(store.hasPaid('cs_wrong_price')).toBe(false);
+
+    const pendingRes = await processStripeWebhook({
       stripe: makeWebhookStripe({
         type: 'checkout.session.completed',
         data: {
@@ -143,36 +195,47 @@ describe('stripeLicense', () => {
       signature: 'sig',
       webhookSecret: 'whsec_test',
       licenseSecret: secret,
+      expectedPriceId: 'price_agency_49',
       store,
     });
     expect(pendingRes).toEqual({ handled: true, action: 'pending', sessionId: 'cs_pending' });
     expect(store.hasPaid('cs_pending')).toBe(false);
 
-    const paidRes = processStripeWebhook({
-      stripe: makeWebhookStripe({
-        type: 'checkout.session.async_payment_succeeded',
-        data: {
-          object: {
-            id: 'cs_paid',
-            mode: 'payment',
-            payment_status: 'paid',
-            metadata: { product: AGENCY_PRODUCT_TAG },
+    const paidRes = await processStripeWebhook({
+      stripe: makeWebhookStripe(
+        {
+          type: 'checkout.session.async_payment_succeeded',
+          data: {
+            object: {
+              id: 'cs_paid_123',
+              mode: 'payment',
+              payment_status: 'paid',
+              metadata: { product: AGENCY_PRODUCT_TAG },
+            },
           },
         },
-      }),
+        {
+          id: 'cs_paid_123',
+          mode: 'payment',
+          payment_status: 'paid',
+          metadata: { product: AGENCY_PRODUCT_TAG },
+          line_items: { data: [{ price: { id: 'price_agency_49' }, quantity: 1 }] },
+        },
+      ),
       rawBody: Buffer.from('{}'),
       signature: 'sig',
       webhookSecret: 'whsec_test',
       licenseSecret: secret,
+      expectedPriceId: 'price_agency_49',
       store,
     });
     expect(paidRes.action).toBe('fulfilled');
-    expect(store.hasPaid('cs_paid')).toBe(true);
+    expect(store.hasPaid('cs_paid_123')).toBe(true);
     if (paidRes.action === 'fulfilled') {
       expect(verifyAgencyLicense(paidRes.license, secret).valid).toBe(true);
     }
 
-    const failedRes = processStripeWebhook({
+    const failedRes = await processStripeWebhook({
       stripe: makeWebhookStripe({
         type: 'checkout.session.async_payment_failed',
         data: { object: { id: 'cs_fail', payment_status: 'unpaid' } },

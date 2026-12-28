@@ -45,6 +45,7 @@ export function verifyAgencyLicense(
 ): { valid: true; payload: LicensePayload } | { valid: false } {
   if (typeof token !== 'string' || !secret) return { valid: false };
   const trimmed = token.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) return { valid: false };
   const parts = trimmed.split('.');
   if (parts.length !== 3 || parts[0] !== LICENSE_PREFIX) return { valid: false };
 
@@ -70,7 +71,10 @@ export function verifyAgencyLicense(
       parsed.v !== 1 ||
       parsed.tier !== 'agency' ||
       typeof parsed.sid !== 'string' ||
-      typeof parsed.iat !== 'number'
+      !/^cs_[a-zA-Z0-9_]{5,120}$/.test(parsed.sid) ||
+      typeof parsed.iat !== 'number' ||
+      !Number.isSafeInteger(parsed.iat) ||
+      parsed.iat <= 0
     ) {
       return { valid: false };
     }
@@ -137,11 +141,12 @@ export function validateAgencyPurchaseSession(
   if (session.metadata?.product !== AGENCY_PRODUCT_TAG) {
     return { ok: false, reason: 'invalid_product' };
   }
-  if (expectedPriceId && session.line_items?.data) {
-    if (session.line_items.data.length !== 1) {
+  if (expectedPriceId) {
+    const items = session.line_items?.data;
+    if (!items || items.length !== 1) {
       return { ok: false, reason: 'invalid_product' };
     }
-    const item = session.line_items.data[0];
+    const item = items[0];
     if (item.price?.id !== expectedPriceId || item.quantity !== 1) {
       return { ok: false, reason: 'invalid_product' };
     }
@@ -171,32 +176,48 @@ export type WebhookResult =
   | { handled: true; action: 'fulfilled'; sessionId: string; license: string }
   | { handled: true; action: 'pending' | 'failed' | 'ignored'; sessionId?: string };
 
-export function processStripeWebhook(opts: {
+export async function processStripeWebhook(opts: {
   stripe: Stripe;
   rawBody: Buffer;
   signature: string;
   webhookSecret: string;
   licenseSecret: string;
+  expectedPriceId?: string;
   store: FulfilledSessionStore;
-}): WebhookResult {
+}): Promise<WebhookResult> {
   const event = opts.stripe.webhooks.constructEvent(opts.rawBody, opts.signature, opts.webhookSecret);
 
   if (
     event.type === 'checkout.session.completed' ||
     event.type === 'checkout.session.async_payment_succeeded'
   ) {
-    const session = event.data.object as Stripe.Checkout.Session;
-    const check = validateAgencyPurchaseSession(session);
-    if (!check.ok) {
+    const eventSession = event.data.object as Stripe.Checkout.Session;
+    const precheck = validateAgencyPurchaseSession(eventSession);
+    if (!precheck.ok) {
       return {
         handled: true,
-        action: check.reason === 'pending' ? 'pending' : 'ignored',
-        sessionId: session.id,
+        action: precheck.reason === 'pending' ? 'pending' : 'ignored',
+        sessionId: eventSession.id,
       };
     }
-    opts.store.markPaid(session.id);
-    const license = signAgencyLicense(session.id, opts.licenseSecret);
-    return { handled: true, action: 'fulfilled', sessionId: session.id, license };
+
+    // Re-fetch authoritative Checkout Session with line_items so expectedPriceId fails closed.
+    const verified = await retrieveAndValidateAgencySession(
+      opts.stripe,
+      eventSession.id,
+      opts.expectedPriceId,
+    );
+    if (verified.status !== 'paid') {
+      return {
+        handled: true,
+        action: verified.status === 'pending' ? 'pending' : 'ignored',
+        sessionId: eventSession.id,
+      };
+    }
+
+    opts.store.markPaid(verified.session.id);
+    const license = signAgencyLicense(verified.session.id, opts.licenseSecret);
+    return { handled: true, action: 'fulfilled', sessionId: verified.session.id, license };
   }
 
   if (event.type === 'checkout.session.async_payment_failed') {

@@ -199,6 +199,7 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
   const trustProxy = opts.trustProxy ?? false;
   const apiLimiter = new FixedWindowRateLimiter(120, 60 * 1000);
   const cloneLimiter = new FixedWindowRateLimiter(10, 5 * 60 * 1000);
+  const globalCloneLimiter = new FixedWindowRateLimiter(60, 5 * 60 * 1000);
   const billingLimiter = new FixedWindowRateLimiter(20, 5 * 60 * 1000);
   const githubCache = new ReportCache<Record<string, unknown>>(50, CACHE_TTL_MS, CACHE_MAX_BYTES);
   const inflightGithubScans = new Map<string, Promise<Record<string, unknown>>>();
@@ -435,6 +436,17 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
 
     let pendingScan = inflightGithubScans.get(parsed.slug);
     if (!pendingScan) {
+      const globalCheck = globalCloneLimiter.check('global');
+      if (!globalCheck.allowed) {
+        res.setHeader('Retry-After', String(globalCheck.retryAfterSec));
+        sendJson(
+          res,
+          429,
+          { error: `Scanner capacity limit reached. Try again in ${globalCheck.retryAfterSec}s.` },
+          requestId,
+        );
+        return;
+      }
       if (!enforceRateLimit(cloneLimiter, req, res, requestId)) return;
 
       const releaseGate = cloneGate.tryAcquire();
@@ -585,12 +597,13 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
 
     try {
       const rawBody = await readRawBody(req, MAX_WEBHOOK_BYTES);
-      const result = processStripeWebhook({
+      const result = await processStripeWebhook({
         stripe,
         rawBody,
         signature: sig,
         webhookSecret: opts.stripeWebhookSecret,
         licenseSecret: opts.licenseSecret,
+        expectedPriceId: opts.stripePriceId,
         store: paidSessions,
       });
       logEvent('info', 'stripe_webhook_processed', {
