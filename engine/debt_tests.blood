@@ -42,3 +42,20 @@ test "detects marker after identifier substring on same line and truncates utf8 
     assert items[0].kind == "TODO"
     assert items[0].text.ends_with("...")
 }
+
+test "detects exposed secret patterns with redaction and ignores test or example paths" {
+    let sk = "sk_"
+    let leaked = "const key = \"${sk}live_51N9x8ABCDE1234567890\";\n"
+    let flagged = scan_lines("src/config.ts", leaked)
+    assert flagged.len() == 1
+    assert flagged[0].kind == "SECRET"
+    assert flagged[0].text.contains("[REDACTED]")
+    assert !flagged[0].text.contains("51N9x8ABCDE")
+
+    let ignored_test = scan_lines("src/config.test.ts", leaked)
+    assert ignored_test.len() == 0
+
+    let rk = "rk_"
+    let ignored_example = scan_lines(".env.example", "STRIPE_SECRET_KEY=${rk}live_1234567890abcdef1234\n")
+    assert ignored_example.len() == 0
+}

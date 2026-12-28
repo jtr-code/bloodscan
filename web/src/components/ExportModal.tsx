@@ -273,8 +273,8 @@ export function ExportModal({
                 <strong>Agency Audit Pass — $49 one-time</strong>
               </div>
               <p className="upgrade-copy">
-                Removes BloodScan Free Preview branding &amp; 15-row cap, adds custom client cover
-                details, and unlocks unlimited commercial handover reports.
+                Includes Executive Summary, Handover Checklist, Prioritized Fix Plan, custom client
+                cover, and unlimited unbranded Print-to-PDF reports.
               </p>
               <div className="upgrade-actions">
                 {stripeCheckoutEnabled ? (

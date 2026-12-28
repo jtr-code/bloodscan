@@ -1,15 +1,14 @@
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
-  FileWarning,
   FolderSearch,
   Globe,
-  Link2Off,
   Loader2,
   Play,
   Search,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -21,11 +20,12 @@ import {
   type ActiveTab,
 } from './components/FindingsTable';
 import { TelemetryStrip } from './components/TelemetryStrip';
+import { analyzeAudit, buildPrSummaryComment } from './lib/auditReport';
 import { useSettleEffect, useSlidingIndicator } from './lib/motion';
 import type { ConfigPreset, ScanConfig, ScanReport } from './types';
 
-const DEBT_KINDS = ['ALL', 'TODO', 'FIXME', 'HACK', 'XXX', 'shortcut'];
-const TAB_ORDER: ActiveTab[] = ['links', 'debt', 'files'];
+const DEBT_KINDS = ['ALL', 'SECRET', 'TODO', 'FIXME', 'HACK', 'XXX', 'shortcut'];
+const TAB_ORDER: ActiveTab[] = ['links', 'debt', 'files', 'readiness'];
 const LICENSE_STORAGE_KEY = 'bloodscan_agency_license';
 const PUBLIC_DEMO_REPOS: ConfigPreset[] = [
   { label: 'jtr-code/bloodscan', path: 'https://github.com/jtr-code/bloodscan' },
@@ -156,6 +156,7 @@ export default function App() {
   const deferredQuery = useDeferredValue(query);
   const [debtKind, setDebtKind] = useState('ALL');
   const [exportOpen, setExportOpen] = useState(false);
+  const [prCopied, setPrCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const lastNavKeyboardRef = useRef(false);
   const modeSwitchRef = useRef<HTMLDivElement | null>(null);
@@ -169,6 +170,7 @@ export default function App() {
     links: null,
     debt: null,
     files: null,
+    readiness: null,
   });
   const baseId = useId();
 
@@ -261,55 +263,60 @@ export default function App() {
         const checkoutStatus = searchParams.get('checkout');
         const sessionId = searchParams.get('session_id');
 
-        if (checkoutStatus === 'success' && sessionId) {
-          try {
-            const verifyRes = await fetch(
-              `/api/checkout/session?session_id=${encodeURIComponent(sessionId)}`,
-            );
-            if (verifyRes.ok && active) {
-              const payload = (await verifyRes.json()) as { unlocked?: boolean; license?: string };
-              if (payload.unlocked && payload.license) {
-                saveUnlockedLicense(payload.license);
-                setUnlockedBannerKey(payload.license);
-                setPaymentNotice(null);
-                window.history.replaceState({}, '', window.location.pathname);
-              } else if (verifyRes.status === 202) {
+        const authPromise = (async () => {
+          if (checkoutStatus === 'success' && sessionId) {
+            try {
+              const verifyRes = await fetch(
+                `/api/checkout/session?session_id=${encodeURIComponent(sessionId)}`,
+              );
+              if (!active) return;
+              if (verifyRes.ok) {
+                const payload = (await verifyRes.json()) as { unlocked?: boolean; license?: string };
+                if (payload.unlocked && payload.license) {
+                  saveUnlockedLicense(payload.license);
+                  setUnlockedBannerKey(payload.license);
+                  setPaymentNotice(null);
+                  window.history.replaceState({}, '', window.location.pathname);
+                } else if (verifyRes.status === 202) {
+                  setPaymentNotice(
+                    'Payment is still confirming with Stripe. Reload in a few seconds to claim your Agency Pass license key.',
+                  );
+                }
+              } else {
                 setPaymentNotice(
-                  'Payment is still confirming with Stripe. Reload in a few seconds to claim your Agency Pass license key.',
+                  'Payment confirmation could not be verified yet. Refresh to retry while keeping your session ID.',
                 );
               }
-            } else if (active) {
-              setPaymentNotice(
-                'Payment confirmation could not be verified yet. Refresh to retry while keeping your session ID.',
-              );
+            } catch {
+              if (active) {
+                setPaymentNotice('Could not reach Stripe verification. Refresh to retry.');
+              }
             }
-          } catch {
-            if (active) {
-              setPaymentNotice('Could not reach Stripe verification. Refresh to retry.');
+          } else {
+            let storedKey = '';
+            try {
+              storedKey = window.localStorage?.getItem(LICENSE_STORAGE_KEY) ?? '';
+            } catch {
+              storedKey = '';
             }
-          }
-        } else {
-          let storedKey = '';
-          try {
-            storedKey = window.localStorage?.getItem(LICENSE_STORAGE_KEY) ?? '';
-          } catch {
-            storedKey = '';
-          }
-          if (storedKey) {
-            fetch('/api/license/verify', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ license: storedKey }),
-            })
-              .then((r) => (r.ok ? r.json() : null))
-              .then((data: { valid?: boolean } | null) => {
+            if (storedKey) {
+              try {
+                const r = await fetch('/api/license/verify', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ license: storedKey }),
+                });
+                const data = r.ok ? ((await r.json()) as { valid?: boolean }) : null;
                 if (active && data?.valid) setAgencyUnlocked(true);
-              })
-              .catch(() => {});
+              } catch {
+                // Ignore background check failures cleanly.
+              }
+            }
           }
-        }
+        })();
 
-        const res = await fetch('/api/config');
+        const configPromise = fetch('/api/config');
+        const [res] = await Promise.all([configPromise, authPromise]);
         if (!res.ok) throw new Error('Config unavailable');
         const cfg = (await res.json()) as ScanConfig;
         if (!active) return;
@@ -369,8 +376,24 @@ export default function App() {
     setTab(nextTab);
   }
 
+  async function handleCopyPrSummary() {
+    if (!report) return;
+    try {
+      await navigator.clipboard?.writeText(buildPrSummaryComment(report));
+      setPrCopied(true);
+      setTimeout(() => setPrCopied(false), 1600);
+    } catch {
+      // Clipboard unavailable; ignore cleanly.
+    }
+  }
+
   const brokenCount = report?.broken_links.length ?? 0;
   const debtCount = report?.debt_items.length ?? 0;
+  const readinessAudit = useMemo(() => (report ? analyzeAudit(report) : null), [report]);
+  const readinessPassed = readinessAudit
+    ? readinessAudit.checklist.filter((c) => c.status === 'pass').length
+    : 0;
+  const readinessTotal = readinessAudit?.checklist.length ?? 0;
 
   return (
     <main className="shell">
@@ -387,21 +410,35 @@ export default function App() {
           <div>
             <h1 className="brand-title">BloodScan</h1>
             <p className="brand-sub">
-              Audit any repository for broken Markdown links, tech debt, and oversized files before handover
+              Pre-handover repository audit for broken docs links, exposed keys, debt, and launch hygiene
             </p>
           </div>
         </div>
 
         <div className="topbar-actions">
           {report && (
-            <button
-              type="button"
-              className="preset-pill export-trigger"
-              onClick={() => setExportOpen(true)}
-            >
-              <Download size={14} strokeWidth={1.85} aria-hidden="true" />
-              <span>Export Audit Report</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="preset-pill export-trigger"
+                onClick={() => void handleCopyPrSummary()}
+              >
+                {prCopied ? (
+                  <Check size={14} strokeWidth={2} color="var(--ok)" aria-hidden="true" />
+                ) : (
+                  <Copy size={14} strokeWidth={1.85} aria-hidden="true" />
+                )}
+                <span>{prCopied ? 'Copied PR Summary' : 'Copy PR Summary'}</span>
+              </button>
+              <button
+                type="button"
+                className="preset-pill export-trigger"
+                onClick={() => setExportOpen(true)}
+              >
+                <Download size={14} strokeWidth={1.85} aria-hidden="true" />
+                <span>Export Audit Report</span>
+              </button>
+            </>
           )}
           <div className="engine-badge" aria-live="polite">
             <span className={`engine-dot ${loading ? 'scanning' : ''}`} />
@@ -607,40 +644,61 @@ export default function App() {
               <span className="btn-layer">Files</span>
               <span className="tab-count btn-layer">{(report?.total_files ?? 0).toLocaleString()}</span>
             </button>
+            <button
+              ref={(el) => {
+                tabRefs.current.readiness = el;
+                if (tab === 'readiness') activeTabRef.current = el;
+              }}
+              id={`${baseId}-tab-readiness`}
+              type="button"
+              role="tab"
+              aria-selected={tab === 'readiness'}
+              tabIndex={tab === 'readiness' ? 0 : -1}
+              className="tab-btn"
+              onClick={() => selectTabByPointer('readiness')}
+              onKeyDown={(e) => handleTabKeyDown(e, 'readiness')}
+            >
+              <span className="btn-layer">Readiness</span>
+              <span className="tab-count btn-layer">
+                {report ? `${readinessPassed}/${readinessTotal}` : '—'}
+              </span>
+            </button>
           </div>
 
           <div className="filter-controls">
             {tab === 'debt' && <DebtKindPills debtKind={debtKind} onSelect={setDebtKind} />}
-            <div className="search-wrap">
-              <Search size={14} strokeWidth={1.75} color="var(--ink-secondary)" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="search"
-                className="search-input"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter findings…"
-                aria-label="Filter findings"
-              />
-              {matchCount !== null && (
-                <span className="search-count nums" aria-live="polite">
-                  {matchCount.toLocaleString()}
-                </span>
-              )}
-              {query && (
-                <button
-                  type="button"
-                  className="search-clear"
-                  aria-label="Clear filter"
-                  onClick={() => {
-                    setQuery('');
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  <X size={12} strokeWidth={2.2} aria-hidden="true" />
-                </button>
-              )}
-            </div>
+            {tab !== 'readiness' && (
+              <div className="search-wrap">
+                <Search size={14} strokeWidth={1.75} color="var(--ink-secondary)" aria-hidden="true" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="search-input"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter findings…"
+                  aria-label="Filter findings"
+                />
+                {matchCount !== null && (
+                  <span className="search-count nums" aria-live="polite">
+                    {matchCount.toLocaleString()}
+                  </span>
+                )}
+                {query && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    aria-label="Clear filter"
+                    onClick={() => {
+                      setQuery('');
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    <X size={12} strokeWidth={2.2} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -683,44 +741,9 @@ export default function App() {
         </div>
       </section>
 
-      <section className="value-grid" aria-label="What BloodScan checks">
-        <article className="value-card">
-          <div className="value-head">
-            <Link2Off size={16} strokeWidth={2} color="var(--blood)" aria-hidden="true" />
-            <h2>Broken Markdown Links</h2>
-          </div>
-          <p>
-            Resolves every relative path in README and docs before client handover so architecture
-            links and setup guides never 404.
-          </p>
-        </article>
-        <article className="value-card">
-          <div className="value-head">
-            <FileWarning size={16} strokeWidth={2} color="var(--amber)" aria-hidden="true" />
-            <h2>Buried Debt Inventory</h2>
-          </div>
-          <p>
-            Flags every <code>FIXME</code>, <code>HACK</code>, <code>XXX</code>,{' '}
-            <code>TODO</code>, and <code>shortcut:</code> marker with one-click copyable{' '}
-            <code>file:line</code> locations.
-          </p>
-        </article>
-        <article className="value-card">
-          <div className="value-head">
-            <ShieldCheck size={16} strokeWidth={2} color="var(--ok)" aria-hidden="true" />
-            <h2>Client Handover Reports</h2>
-          </div>
-          <p>
-            Turns raw scan metrics into a weighted A–F Health Score and print-ready HTML/PDF client
-            report without OAuth permissions or CI setup.
-          </p>
-        </article>
-      </section>
-
       <footer className="site-footer">
         <p className="footer-copy">
-          BloodScan runs stateless repository checks in milliseconds. Public GitHub scans store no
-          source code after completion.
+          Stateless Blood engine checks in milliseconds. Public GitHub scans delete temp clones immediately.
         </p>
         <button
           type="button"

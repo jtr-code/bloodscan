@@ -28,6 +28,9 @@ test "scans MemFs repo, skips ignored dirs and binary files, aggregates stats" {
         assert report.debt_items[0].kind == "TODO"
         assert report.extensions.len() == 2
         assert report.largest_files.len() == 3
+        assert report.handover.has_readme
+        assert !report.handover.has_license
+        assert report.handover.exposed_secrets == 0
     }
 }
 

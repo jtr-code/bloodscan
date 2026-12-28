@@ -25,6 +25,59 @@ priv fn match_marker(line: str, needle: str, require_colon: bool) -> bool {
     }
 }
 
+priv fn is_upper_alnum(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 48 && b <= 57)
+}
+
+priv fn has_secret_token_after(line: str, needle: str, min_tail: u64, upper_only: bool) -> bool {
+    let pos = line.find_from(needle, 0) catch { NotFound { .. } => return false }
+    if pos > 0 && is_ident_byte(line.byte(pos - 1)) { return false }
+    let start = pos + needle.len()
+    let count: u64 = 0
+    let i = start
+    while i < line.len() {
+        let b = line.byte(i)
+        let ok = if upper_only { is_upper_alnum(b) } else { is_ident_byte(b) }
+        if !ok { break }
+        count += 1
+        i += 1
+    }
+    count >= min_tail
+}
+
+priv fn is_secret_excluded_path(rel_file: str) -> bool {
+    rel_file.ends_with(".md")
+        || rel_file.ends_with(".markdown")
+        || rel_file.ends_with(".example")
+        || rel_file.ends_with(".sample")
+        || rel_file.ends_with(".template")
+        || rel_file.contains("test")
+        || rel_file.contains("spec")
+        || rel_file.contains("fixture")
+}
+
+priv fn detect_secret_summary(line: str) -> Option<str> {
+    if has_secret_token_after(line, "sk_live_", 16, false) {
+        return .Some("[REDACTED] Live secret key pattern detected (sk_live_...)")
+    }
+    if has_secret_token_after(line, "rk_live_", 16, false) {
+        return .Some("[REDACTED] Restricted live key pattern detected (rk_live_...)")
+    }
+    if has_secret_token_after(line, "ghp_", 20, false) {
+        return .Some("[REDACTED] GitHub personal access token detected (ghp_...)")
+    }
+    if has_secret_token_after(line, "AKIA", 16, true) {
+        return .Some("[REDACTED] AWS access key ID detected (AKIA...)")
+    }
+    let pem_a = "-----BEGIN"
+    let pem_b = "PRIVATE KEY-----"
+    let has_pem_head = line.contains("${pem_a} ") && line.contains(pem_b)
+    if has_pem_head {
+        return .Some("[REDACTED] Private key header detected")
+    }
+    .None
+}
+
 priv fn classify_line(line: str) -> Option<str> {
     if match_marker(line, "TODO", false) { return .Some("TODO") }
     if match_marker(line, "FIXME", false) { return .Some("FIXME") }
@@ -47,9 +100,21 @@ priv fn trim_snippet(line: str) -> str {
 
 pub fn scan_lines(rel_file: str, content: str) -> Vec<bloodscan.types.DebtItem> {
     let items: Vec<bloodscan.types.DebtItem> = []
+    let check_secrets = !is_secret_excluded_path(rel_file)
     let line_no: u64 = 0
     for line in content.lines() {
         line_no += 1
+        if check_secrets {
+            if detect_secret_summary(line) is .Some(msg) {
+                items.push(bloodscan.types.DebtItem {
+                    file: rel_file.clone(),
+                    line: line_no,
+                    kind: "SECRET",
+                    text: msg,
+                })
+                continue
+            }
+        }
         if classify_line(line) is .Some(kind) {
             items.push(bloodscan.types.DebtItem {
                 file: rel_file.clone(),

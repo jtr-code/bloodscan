@@ -32,6 +32,17 @@ pub struct FileStat {
     pub ext: str,
 }
 
+@derive(std.Json, Eq, Show, Copy)
+pub struct HandoverChecks {
+    pub has_readme: bool,
+    pub has_license: bool,
+    pub has_env_example: bool,
+    pub has_ci: bool,
+    pub has_tests: bool,
+    pub has_lockfile: bool,
+    pub exposed_secrets: u64,
+}
+
 @derive(std.Json, Eq, Show)
 pub struct ScanReport {
     pub root: str,
@@ -47,6 +58,7 @@ pub struct ScanReport {
     pub broken_total: u64,
     pub debt_total: u64,
     pub truncated: bool,
+    pub handover: HandoverChecks,
 }
 
 pub fn is_ignored_dir(name: str) -> bool {
@@ -55,6 +67,7 @@ pub fn is_ignored_dir(name: str) -> bool {
         || name == "target"
         || name == "dist"
         || name == ".blood"
+        || name == ".agents"
         || name == ".superpowers"
         || name == ".next"
         || name == "__pycache__"

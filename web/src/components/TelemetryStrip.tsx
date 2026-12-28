@@ -1,5 +1,5 @@
 import { useSettleEffect } from '../lib/motion';
-import { computeHealthScore } from '../lib/auditReport';
+import { analyzeAudit } from '../lib/auditReport';
 import type { ScanReport } from '../types';
 
 function formatBytes(bytes: number): string {
@@ -11,7 +11,7 @@ function formatBytes(bytes: number): string {
 export function TelemetryStrip({ report }: { report: ScanReport | null }) {
   const brokenCount = report?.broken_links.length ?? 0;
   const debtCount = report?.debt_items.length ?? 0;
-  const health = report ? computeHealthScore(report) : null;
+  const audit = report ? analyzeAudit(report) : null;
   const metricKey = report
     ? `${report.root}:${report.total_files}:${report.total_lines}:${brokenCount}:${debtCount}`
     : 'idle';
@@ -24,13 +24,13 @@ export function TelemetryStrip({ report }: { report: ScanReport | null }) {
         <div className="telemetry-label">Health Score</div>
         <div
           className={`telemetry-value ${
-            health ? (health.score >= 85 ? 'ok' : health.score >= 65 ? 'amber' : 'warn') : ''
+            audit ? (audit.score >= 85 ? 'ok' : audit.score >= 65 ? 'amber' : 'warn') : ''
           }`}
         >
-          {health ? `${health.score}/100` : '—'}
+          {audit ? `${audit.score}/100` : '—'}
         </div>
         <div className="telemetry-sub">
-          {health ? `Grade ${health.grade} (${report?.duration_ms ?? 0} ms)` : 'Waiting for scan'}
+          {audit ? `Grade ${audit.grade} (${report?.duration_ms ?? 0} ms)` : 'Waiting for scan'}
         </div>
       </div>
 
@@ -57,11 +57,19 @@ export function TelemetryStrip({ report }: { report: ScanReport | null }) {
       </div>
 
       <div className="telemetry-cell">
-        <div className="telemetry-label">Tech Debt Markers</div>
-        <div className={`telemetry-value ${report ? (debtCount > 0 ? 'amber' : 'ok') : ''}`}>
+        <div className="telemetry-label">Tech Debt &amp; Secrets</div>
+        <div
+          className={`telemetry-value ${
+            audit ? (audit.secretCount > 0 ? 'warn' : debtCount > 0 ? 'amber' : 'ok') : ''
+          }`}
+        >
           {report ? debtCount.toLocaleString() : '—'}
         </div>
-        <div className="telemetry-sub">TODO, FIXME, HACK, XXX</div>
+        <div className="telemetry-sub">
+          {audit && audit.secretCount > 0
+            ? `${audit.secretCount} exposed secret(s) detected`
+            : 'SECRET, TODO, FIXME, HACK'}
+        </div>
       </div>
     </section>
   );

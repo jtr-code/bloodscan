@@ -26,8 +26,64 @@ priv struct WalkState {
     broken_total: u64,
     debt_total: u64,
     truncated: bool,
+    handover: bloodscan.types.HandoverChecks,
     ext_map: Map<str, ExtAcc>,
     all_files: Vec<bloodscan.types.FileStat>,
+}
+
+priv fn ascii_lower_str(s: str) -> str {
+    let out = ""
+    let seg: u64 = 0
+    let n = s.len()
+    for i in 0..n {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            if i > seg { out.push(s[seg..i].clone()) }
+            let lower: u8 = b + 32
+            let ch = match lower {
+                97 => "a", 98 => "b", 99 => "c", 100 => "d", 101 => "e", 102 => "f",
+                103 => "g", 104 => "h", 105 => "i", 106 => "j", 107 => "k", 108 => "l",
+                109 => "m", 110 => "n", 111 => "o", 112 => "p", 113 => "q", 114 => "r",
+                115 => "s", 116 => "t", 117 => "u", 118 => "v", 119 => "w", 120 => "x",
+                121 => "y", _ => "z",
+            }
+            out.push(ch)
+            seg = i + 1
+        }
+    }
+    if seg == 0 { return s.clone() }
+    if seg < n { out.push(s[seg..n].clone()) }
+    out
+}
+
+priv fn update_handover_flags(mut state: WalkState, rel_path: str) {
+    let lower = ascii_lower_str(rel_path)
+    if lower == "readme.md" || lower == "readme" || lower == "readme.txt" {
+        state.handover.has_readme = true
+    }
+    if lower == "license" || lower == "license.md" || lower == "license.txt" || lower == "copying" {
+        state.handover.has_license = true
+    }
+    if lower == ".env.example" || lower == ".env.sample" || lower == ".env.template"
+        || lower.ends_with("/.env.example") || lower.ends_with("/.env.sample") {
+        state.handover.has_env_example = true
+    }
+    if lower.starts_with(".github/workflows/") || lower == ".gitlab-ci.yml" || lower.starts_with(".circleci/") {
+        state.handover.has_ci = true
+    }
+    if lower.contains("_test.") || lower.contains("_tests.") || lower.contains(".test.")
+        || lower.contains(".spec.") || lower.starts_with("tests/") || lower.contains("/tests/") {
+        state.handover.has_tests = true
+    }
+    if lower == "package-lock.json" || lower == "pnpm-lock.yaml" || lower == "yarn.lock"
+        || lower == "cargo.lock" || lower == "go.sum" || lower == "poetry.lock" || lower == "uv.lock"
+        || lower.ends_with("/package-lock.json") || lower.ends_with("/cargo.lock") {
+        state.handover.has_lockfile = true
+    }
+}
+
+priv fn is_committed_dotenv(rel_path: str) -> bool {
+    rel_path == ".env" || rel_path.ends_with("/.env")
 }
 
 priv fn has_nul_byte(bytes: [u8]) -> bool {
@@ -69,6 +125,7 @@ priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs 
 
     let line_count = count_lines(content)
     let ext = bloodscan.types.file_extension(rel_path)
+    update_handover_flags(mut state, rel_path)
 
     state.total_files += 1
     state.total_lines += line_count
@@ -88,9 +145,25 @@ priv fn process_file(mut state: WalkState, full_path: str, rel_path: str) needs 
         ext: ext.clone(),
     })
 
+    if is_committed_dotenv(rel_path) {
+        state.debt_total += 1
+        state.handover.exposed_secrets += 1
+        if state.debt_items.len() < max_findings() {
+            state.debt_items.push(bloodscan.types.DebtItem {
+                file: rel_path.clone(),
+                line: 1,
+                kind: "SECRET",
+                text: "[REDACTED] Committed .env file — remove from git history and rotate secrets",
+            })
+        }
+    }
+
     let found_debt = bloodscan.debt.scan_lines(rel_path, content)
     for d in move found_debt {
         state.debt_total += 1
+        if d.kind == "SECRET" {
+            state.handover.exposed_secrets += 1
+        }
         if state.debt_items.len() < max_findings() {
             state.debt_items.push(move d)
         }
@@ -169,6 +242,15 @@ pub fn scan_repo(root: str) -> bloodscan.types.ScanReport needs { std.sys.Fs } f
         broken_total: 0,
         debt_total: 0,
         truncated: false,
+        handover: bloodscan.types.HandoverChecks {
+            has_readme: false,
+            has_license: false,
+            has_env_example: false,
+            has_ci: false,
+            has_tests: false,
+            has_lockfile: false,
+            exposed_secrets: 0,
+        },
         ext_map: Map.new(),
         all_files: [],
     }
@@ -217,5 +299,6 @@ pub fn scan_repo(root: str) -> bloodscan.types.ScanReport needs { std.sys.Fs } f
         broken_total: state.broken_total,
         debt_total: state.debt_total,
         truncated,
+        handover: state.handover,
     }
 }

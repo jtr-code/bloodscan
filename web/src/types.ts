@@ -26,6 +26,16 @@ export interface FileStat {
   ext: string;
 }
 
+export interface HandoverChecks {
+  has_readme: boolean;
+  has_license: boolean;
+  has_env_example: boolean;
+  has_ci: boolean;
+  has_tests: boolean;
+  has_lockfile: boolean;
+  exposed_secrets: number;
+}
+
 export interface ScanReport {
   root: string;
   duration_ms: number;
@@ -40,6 +50,7 @@ export interface ScanReport {
   broken_total?: number;
   debt_total?: number;
   truncated?: boolean;
+  handover?: HandoverChecks;
 }
 
 export interface ConfigPreset {

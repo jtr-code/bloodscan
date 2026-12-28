@@ -6,6 +6,7 @@ test "ignored directories" {
     assert is_ignored_dir("target")
     assert is_ignored_dir("dist")
     assert is_ignored_dir(".blood")
+    assert is_ignored_dir(".agents")
     assert is_ignored_dir(".superpowers")
     assert is_ignored_dir(".next")
     assert !is_ignored_dir("src")
@@ -35,6 +36,15 @@ test "scan report encodes to json" {
         broken_total: 0,
         debt_total: 0,
         truncated: false,
+        handover: HandoverChecks {
+            has_readme: true,
+            has_license: false,
+            has_env_example: false,
+            has_ci: false,
+            has_tests: false,
+            has_lockfile: false,
+            exposed_secrets: 0,
+        },
     }
     let encoded = std.json.encode(report)
     assert encoded.contains("\"root\":\"/tmp/demo\"")

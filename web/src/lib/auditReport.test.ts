@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ScanReport } from '../types';
-import { buildHtmlAuditReport, buildMarkdownReport, computeHealthScore } from './auditReport';
+import {
+  analyzeAudit,
+  buildHtmlAuditReport,
+  buildMarkdownReport,
+  buildPrSummaryComment,
+  computeHealthScore,
+} from './auditReport';
 
 const cleanReport: ScanReport = {
   root: 'jtr-code/bloodscan',
@@ -100,5 +106,34 @@ describe('audit report builders', () => {
     });
     expect(partialMd).toContain('Partial Report');
     expect(partialMd).toContain('2400 broken links');
+
+    const secretReport: ScanReport = {
+      ...cleanReport,
+      debt_items: [
+        { file: '.env', line: 1, kind: 'SECRET', text: '[REDACTED] Committed .env file' },
+      ],
+      handover: {
+        has_readme: true,
+        has_license: false,
+        has_env_example: false,
+        has_ci: false,
+        has_tests: true,
+        has_lockfile: true,
+        exposed_secrets: 1,
+      },
+    };
+    const audit = analyzeAudit(secretReport);
+    expect(audit.verdict).toBe('Fix Blockers First');
+    expect(audit.secretPenalty).toBe(25);
+    expect(audit.remediation[0]?.priority).toBe('P0');
+
+    const prMd = buildPrSummaryComment(secretReport);
+    expect(prMd).toContain('Codebase Handover Audit');
+    expect(prMd).toContain('Exposed Secrets | 1 | -25');
+
+    const execHtml = buildHtmlAuditReport(secretReport, 'ClientCo', { agencyPass: true });
+    expect(execHtml).toContain('Executive Remediation Plan');
+    expect(execHtml).toContain('Handover Readiness Checklist');
+    expect(execHtml).toContain('Scope &amp; Methodology');
   });
 });
