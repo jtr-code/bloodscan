@@ -101,7 +101,6 @@ describe('App', () => {
     });
     fireEvent.click(screen.getByRole('tab', { name: /Files/i }));
     expect(screen.getByText('engine/scanner.blood')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Copy PR Summary/i })).toBeInTheDocument();
   });
 
   it('surfaces API validation errors clearly without crashing', async () => {

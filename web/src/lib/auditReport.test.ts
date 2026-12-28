@@ -4,7 +4,6 @@ import {
   analyzeAudit,
   buildHtmlAuditReport,
   buildMarkdownReport,
-  buildPrSummaryComment,
   computeHealthScore,
 } from './auditReport';
 
@@ -126,10 +125,6 @@ describe('audit report builders', () => {
     expect(audit.verdict).toBe('Fix Blockers First');
     expect(audit.secretPenalty).toBe(25);
     expect(audit.remediation[0]?.priority).toBe('P0');
-
-    const prMd = buildPrSummaryComment(secretReport);
-    expect(prMd).toContain('Codebase Handover Audit');
-    expect(prMd).toContain('Exposed Secrets | 1 | -25');
 
     const execHtml = buildHtmlAuditReport(secretReport, 'ClientCo', { agencyPass: true });
     expect(execHtml).toContain('Executive Remediation Plan');

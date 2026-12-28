@@ -263,33 +263,6 @@ function escapeMdCell(text: string): string {
     .replace(/`/g, "'");
 }
 
-export function buildPrSummaryComment(report: ScanReport): string {
-  const audit = analyzeAudit(report);
-  const brokenTotal = report.broken_total ?? report.broken_links.length;
-  const debtTotal = report.debt_total ?? report.debt_items.length;
-  const passedChecks = audit.checklist.filter((c) => c.status === 'pass').length;
-
-  const lines = [
-    `### Codebase Handover Audit — \`${escapeMdCell(report.root)}\``,
-    '',
-    `**Readiness Score:** **${audit.score}/100 (Grade ${audit.grade})** · **Verdict:** ${audit.verdict}`,
-    '',
-    '| Metric | Result | Penalty |',
-    '|---|---:|---:|',
-    `| Files Scanned | ${report.total_files.toLocaleString()} (${report.total_lines.toLocaleString()} lines) | — |`,
-    `| Exposed Secrets | ${audit.secretCount} | -${audit.secretPenalty} |`,
-    `| Broken Markdown Links | ${brokenTotal.toLocaleString()} | -${audit.brokenPenalty} |`,
-    `| Tech Debt Markers | ${debtTotal.toLocaleString()} (${audit.productDebtCount} source) | -${audit.debtPenalty} |`,
-    `| Oversized Modules (>500 lines) | ${audit.oversizedProductFiles} | -${audit.sizePenalty} |`,
-    `| Handover Checklist | ${passedChecks}/${audit.checklist.length} passed | -${audit.hygienePenalty} |`,
-    '',
-    '**Top Priorities:**',
-    ...audit.remediation.slice(0, 4).map((r) => `- **[${r.priority}]** ${escapeMdCell(r.title)} — ${escapeMdCell(r.detail)}`),
-  ];
-
-  return lines.join('\n');
-}
-
 export function buildMarkdownReport(report: ScanReport): string {
   const audit = analyzeAudit(report);
   const lines: string[] = [

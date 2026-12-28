@@ -1,8 +1,6 @@
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
-  Copy,
   Download,
   FolderSearch,
   Globe,
@@ -20,7 +18,6 @@ import {
   type ActiveTab,
 } from './components/FindingsTable';
 import { TelemetryStrip } from './components/TelemetryStrip';
-import { buildPrSummaryComment } from './lib/auditReport';
 import { useSettleEffect, useSlidingIndicator } from './lib/motion';
 import type { ConfigPreset, ScanConfig, ScanReport } from './types';
 
@@ -156,7 +153,6 @@ export default function App() {
   const deferredQuery = useDeferredValue(query);
   const [debtKind, setDebtKind] = useState('ALL');
   const [exportOpen, setExportOpen] = useState(false);
-  const [prCopied, setPrCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const lastNavKeyboardRef = useRef(false);
   const modeSwitchRef = useRef<HTMLDivElement | null>(null);
@@ -375,17 +371,6 @@ export default function App() {
     setTab(nextTab);
   }
 
-  async function handleCopyPrSummary() {
-    if (!report) return;
-    try {
-      await navigator.clipboard?.writeText(buildPrSummaryComment(report));
-      setPrCopied(true);
-      setTimeout(() => setPrCopied(false), 1600);
-    } catch {
-      // Clipboard unavailable; ignore cleanly.
-    }
-  }
-
   const brokenCount = report?.broken_links.length ?? 0;
   const debtCount = report?.debt_items.length ?? 0;
 
@@ -411,28 +396,14 @@ export default function App() {
 
         <div className="topbar-actions">
           {report && (
-            <>
-              <button
-                type="button"
-                className="preset-pill export-trigger"
-                onClick={() => void handleCopyPrSummary()}
-              >
-                {prCopied ? (
-                  <Check size={14} strokeWidth={2} color="var(--ok)" aria-hidden="true" />
-                ) : (
-                  <Copy size={14} strokeWidth={1.85} aria-hidden="true" />
-                )}
-                <span>{prCopied ? 'Copied PR Summary' : 'Copy PR Summary'}</span>
-              </button>
-              <button
-                type="button"
-                className="preset-pill export-trigger"
-                onClick={() => setExportOpen(true)}
-              >
-                <Download size={14} strokeWidth={1.85} aria-hidden="true" />
-                <span>Export Audit Report</span>
-              </button>
-            </>
+            <button
+              type="button"
+              className="preset-pill export-trigger"
+              onClick={() => setExportOpen(true)}
+            >
+              <Download size={14} strokeWidth={1.85} aria-hidden="true" />
+              <span>Export Audit Report</span>
+            </button>
           )}
           <div className="engine-badge" aria-live="polite">
             <span className={`engine-dot ${loading ? 'scanning' : ''}`} />
