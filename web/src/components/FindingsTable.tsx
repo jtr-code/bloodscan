@@ -1,9 +1,8 @@
-import { Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, ShieldAlert } from 'lucide-react';
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, Copy } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { analyzeAudit } from '../lib/auditReport';
 import type { BrokenLink, DebtItem, ScanReport } from '../types';
 
-export type ActiveTab = 'links' | 'debt' | 'files' | 'readiness';
+export type ActiveTab = 'links' | 'debt' | 'files';
 const PAGE_SIZE = 100;
 
 interface FindingsTableProps {
@@ -142,7 +141,6 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
       ),
     [report.largest_files, normalizedQuery],
   );
-  const audit = useMemo(() => analyzeAudit(report), [report]);
 
   if (tab === 'links') {
     if (links.length === 0) {
@@ -255,118 +253,6 @@ export function FindingsTable({ tab, report, query, debtKind }: FindingsTablePro
         </div>
         <PaginationBar total={debtItems.length} page={page} onPageChange={setPage} />
       </>
-    );
-  }
-
-  if (tab === 'readiness') {
-    const verdictClass =
-      audit.verdict === 'Ready for Handover'
-        ? 'badge-ok'
-        : audit.verdict === 'Fix Blockers First'
-          ? 'badge-danger'
-          : 'badge-warn';
-
-    return (
-      <div className="readiness-wrap">
-        <div className="readiness-summary">
-          <div className="readiness-verdict-row">
-            <span className={`badge ${verdictClass}`}>{audit.verdict}</span>
-            <span className="readiness-score nums">
-              {audit.score}/100 (Grade {audit.grade})
-            </span>
-          </div>
-          <p className="readiness-penalties nums">
-            Penalties: -{audit.secretPenalty} secrets · -{audit.brokenPenalty} broken links · -
-            {audit.debtPenalty} debt density · -{audit.sizePenalty} modules &gt;500 lines · -
-            {audit.hygienePenalty} missing essentials
-          </p>
-          <p className="readiness-cli">
-            <ShieldAlert size={14} strokeWidth={2} aria-hidden="true" />
-            <span>
-              Auditing private client code? Run locally with zero network upload:{' '}
-              <code>./engine/bloodscan /path/to/repo --json</code>
-            </span>
-          </p>
-        </div>
-
-        <div className="files-grid">
-          <div className="files-col">
-            <h2 className="col-heading">Handover Readiness Checklist</h2>
-            <div tabIndex={0} role="region" aria-label="Handover readiness checklist" className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Check</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Detail</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {audit.checklist.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        <strong>{item.label}</strong>
-                      </td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            item.status === 'pass'
-                              ? 'badge-ok'
-                              : item.status === 'fail'
-                                ? 'badge-danger'
-                                : 'badge-warn'
-                          }`}
-                        >
-                          {item.status.toUpperCase()}
-                        </span>
-                      </td>
-                      <td className="wrap-cell">{item.detail}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="files-col">
-            <h2 className="col-heading">Prioritized Remediation Plan</h2>
-            <div tabIndex={0} role="region" aria-label="Prioritized remediation plan" className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Priority</th>
-                    <th scope="col">Action</th>
-                    <th scope="col">Why It Matters</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {audit.remediation.map((step) => (
-                    <tr key={`${step.priority}:${step.title}`}>
-                      <td>
-                        <span
-                          className={`badge ${
-                            step.priority === 'P0'
-                              ? 'badge-danger'
-                              : step.priority === 'P1'
-                                ? 'badge-warn'
-                                : 'badge-neutral'
-                          }`}
-                        >
-                          {step.priority}
-                        </span>
-                      </td>
-                      <td>
-                        <strong>{step.title}</strong>
-                      </td>
-                      <td className="wrap-cell">{step.detail}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
     );
   }
 

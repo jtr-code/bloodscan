@@ -101,10 +101,6 @@ describe('App', () => {
     });
     fireEvent.click(screen.getByRole('tab', { name: /Files/i }));
     expect(screen.getByText('engine/scanner.blood')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('tab', { name: /Readiness/i }));
-    expect(screen.getByText('Handover Readiness Checklist')).toBeInTheDocument();
-    expect(screen.getByText('Prioritized Remediation Plan')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Copy PR Summary/i })).toBeInTheDocument();
   });
 
