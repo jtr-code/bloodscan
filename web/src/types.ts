@@ -65,5 +65,6 @@ export interface ScanConfig {
   defaultMode?: 'local' | 'github';
   checkoutUrl?: string;
   stripeCheckoutEnabled?: boolean;
+  supportEmail?: string;
   presets: ConfigPreset[];
 }

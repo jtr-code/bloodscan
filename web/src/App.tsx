@@ -141,6 +141,7 @@ export default function App() {
   const [githubUrl, setGithubUrl] = useState('https://github.com/jtr-code/bloodscan');
   const [presets, setPresets] = useState<ConfigPreset[]>([]);
   const [stripeCheckoutEnabled, setStripeCheckoutEnabled] = useState(false);
+  const [supportEmail, setSupportEmail] = useState('');
   const [agencyUnlocked, setAgencyUnlocked] = useState(false);
   const [unlockedBannerKey, setUnlockedBannerKey] = useState<string | null>(null);
   const [privacyOpen, setPrivacyOpen] = useState(false);
@@ -324,6 +325,7 @@ export default function App() {
         setMode(nextMode);
         setPresets(cfg.presets ?? []);
         setStripeCheckoutEnabled(Boolean(cfg.stripeCheckoutEnabled));
+        setSupportEmail(cfg.supportEmail?.trim() ?? '');
         setTargetPath(cfg.defaultRoot);
 
         if (nextMode === 'github' || !isLocalAllowed) {
@@ -713,8 +715,14 @@ export default function App() {
             <strong>Payments, licensing &amp; refunds:</strong> Agency Audit Pass purchases ($49
             one-time) are processed directly by Stripe Checkout; BloodScan never receives or stores
             card details. Activated license keys are stored locally in your browser. For refund or
-            support requests within 14 days of purchase, contact the repository operator listed in
-            the deployed host footer or Stripe receipt.
+            support requests within 14 days of purchase,{' '}
+            {supportEmail ? (
+              <>
+                email <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.
+              </>
+            ) : (
+              'reply to your Stripe receipt email or contact the deployed host operator.'
+            )}
           </p>
         </section>
       )}
@@ -724,6 +732,7 @@ export default function App() {
           report={report}
           stripeCheckoutEnabled={stripeCheckoutEnabled}
           agencyUnlocked={agencyUnlocked}
+          supportEmail={supportEmail}
           onLicenseUnlocked={(key) => {
             saveUnlockedLicense(key);
             setUnlockedBannerKey(key);

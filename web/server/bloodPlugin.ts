@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Plugin } from 'vite';
+import type Stripe from 'stripe';
 import {
   classifyGithubScanError,
   ConcurrencyGate,
@@ -192,6 +193,11 @@ export interface ApiHandlerOptions {
   stripePriceId?: string;
   stripeWebhookSecret?: string;
   licenseSecret?: string;
+  stripeClient?: Stripe;
+  resendApiKey?: string;
+  licenseEmailFrom?: string;
+  supportEmail?: string;
+  sendEmail?: (msg: { to: string; subject: string; text: string }) => Promise<void>;
 }
 
 export function createApiHandlers(opts: ApiHandlerOptions) {
@@ -205,7 +211,7 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
   const inflightGithubScans = new Map<string, Promise<Record<string, unknown>>>();
   const cloneGate = new ConcurrencyGate(MAX_CONCURRENT_CLONES);
   const paidSessions = createFulfilledSessionStore();
-  const stripe = opts.stripeSecretKey ? createStripeClient(opts.stripeSecretKey) : null;
+  const stripe = opts.stripeClient ?? (opts.stripeSecretKey ? createStripeClient(opts.stripeSecretKey) : null);
   let cachedEngineHealth: { mtimeMs: number; checkedAt: number; ok: boolean } | null = null;
 
   async function isEngineExecutable(): Promise<boolean> {
@@ -293,6 +299,7 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
         allowRoot: enableLocalScan ? opts.allowRoot : '',
         checkoutUrl: opts.checkoutUrl ?? '',
         stripeCheckoutEnabled: Boolean(stripe && opts.stripePriceId),
+        supportEmail: opts.supportEmail ?? '',
         presets: enableLocalScan
           ? [
               { label: 'blood-prototype', path: opts.repoRoot },
@@ -612,6 +619,53 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
         action: result.action,
         sessionId: result.sessionId,
       });
+
+      if (result.action === 'fulfilled' && result.customerEmail) {
+        const subject = 'Your BloodScan Agency Audit Pass License Key';
+        const text = [
+          'Thank you for purchasing the BloodScan Agency Audit Pass ($49 one-time).',
+          '',
+          `License Key: ${result.license}`,
+          '',
+          'Paste this BSPRO key in Export Audit Report -> Unlock to activate white-label PDF/HTML exports in any browser.',
+          ...(opts.supportEmail ? ['', `Support & 14-day refunds: ${opts.supportEmail}`] : []),
+        ].join('\n');
+
+        try {
+          if (opts.sendEmail) {
+            await opts.sendEmail({ to: result.customerEmail, subject, text });
+            logEvent('info', 'license_email_sent', { requestId, sessionId: result.sessionId });
+          } else if (opts.resendApiKey && opts.licenseEmailFrom) {
+            const emailRes = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${opts.resendApiKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                from: opts.licenseEmailFrom,
+                to: [result.customerEmail],
+                subject,
+                text,
+              }),
+              signal: AbortSignal.timeout(8_000),
+            });
+            if (!emailRes.ok) {
+              throw new Error(`Resend HTTP ${emailRes.status}`);
+            }
+            logEvent('info', 'license_email_sent', { requestId, sessionId: result.sessionId });
+          } else {
+            logEvent('info', 'license_email_skipped', {
+              requestId,
+              sessionId: result.sessionId,
+              reason: 'not_configured',
+            });
+          }
+        } catch {
+          logEvent('warn', 'license_email_failed', { requestId, sessionId: result.sessionId });
+        }
+      }
+
       sendJson(res, 200, { received: true, action: result.action }, requestId);
     } catch (err) {
       const status = (err as { status?: number }).status ?? 400;
@@ -679,6 +733,9 @@ export function buildEnvApiOptions(defaults: { repoRoot: string; enableLocalDefa
     stripePriceId: process.env.STRIPE_PRICE_ID ?? '',
     stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
     licenseSecret: process.env.BLOODSCAN_LICENSE_SECRET ?? '',
+    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    licenseEmailFrom: process.env.BLOODSCAN_EMAIL_FROM ?? '',
+    supportEmail: process.env.BLOODSCAN_SUPPORT_EMAIL ?? '',
   };
 }
 

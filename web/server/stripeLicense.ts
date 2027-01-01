@@ -173,7 +173,7 @@ export async function retrieveAndValidateAgencySession(
 }
 
 export type WebhookResult =
-  | { handled: true; action: 'fulfilled'; sessionId: string; license: string }
+  | { handled: true; action: 'fulfilled'; sessionId: string; license: string; customerEmail?: string }
   | { handled: true; action: 'pending' | 'failed' | 'ignored'; sessionId?: string };
 
 export async function processStripeWebhook(opts: {
@@ -217,7 +217,17 @@ export async function processStripeWebhook(opts: {
 
     opts.store.markPaid(verified.session.id);
     const license = signAgencyLicense(verified.session.id, opts.licenseSecret);
-    return { handled: true, action: 'fulfilled', sessionId: verified.session.id, license };
+    const customerEmail =
+      verified.session.customer_details?.email ??
+      verified.session.customer_email ??
+      undefined;
+    return {
+      handled: true,
+      action: 'fulfilled',
+      sessionId: verified.session.id,
+      license,
+      ...(customerEmail ? { customerEmail } : {}),
+    };
   }
 
   if (event.type === 'checkout.session.async_payment_failed') {

@@ -4,7 +4,6 @@ import {
   analyzeAudit,
   buildHtmlAuditReport,
   buildMarkdownReport,
-  computeHealthScore,
 } from './auditReport';
 
 const cleanReport: ScanReport = {
@@ -32,19 +31,18 @@ const riskyReport: ScanReport = {
   largest_files: [{ path: 'src/monolith.ts', lines: 900, bytes: 32000, ext: 'ts' }],
 };
 
-describe('computeHealthScore', () => {
+describe('analyzeAudit scoring', () => {
   it('returns 100 / Grade A for a clean repository', () => {
-    expect(computeHealthScore(cleanReport)).toEqual({
-      score: 100,
-      grade: 'A',
-      brokenPenalty: 0,
-      debtPenalty: 0,
-      sizePenalty: 0,
-    });
+    const res = analyzeAudit(cleanReport);
+    expect(res.score).toBe(100);
+    expect(res.grade).toBe('A');
+    expect(res.brokenPenalty).toBe(0);
+    expect(res.debtPenalty).toBe(0);
+    expect(res.sizePenalty).toBe(0);
   });
 
   it('deducts points for broken links, debt markers, and >500-line files', () => {
-    const res = computeHealthScore(riskyReport);
+    const res = analyzeAudit(riskyReport);
     expect(res.score).toBeLessThan(90);
     expect(res.brokenPenalty).toBeGreaterThan(0);
     expect(res.debtPenalty).toBeGreaterThan(0);
@@ -88,6 +86,7 @@ describe('audit report builders', () => {
     const freeHtml = buildHtmlAuditReport(largeReport, 'Acme Client', { agencyPass: false });
     expect(freeHtml).toContain('+ 5 more broken links omitted in Free Preview');
     expect(freeHtml).not.toContain('Prepared for <strong>Acme Client</strong>');
+    expect(freeHtml).not.toContain('Executive Remediation Plan</h2>');
     expect(freeHtml).toContain('BloodScan Free Preview');
 
     const proHtml = buildHtmlAuditReport(largeReport, 'Acme Client', { agencyPass: true });

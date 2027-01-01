@@ -11,6 +11,7 @@ interface ExportModalProps {
   report: ScanReport;
   stripeCheckoutEnabled: boolean;
   agencyUnlocked: boolean;
+  supportEmail?: string;
   onLicenseUnlocked: (licenseKey: string) => void;
   onClose: () => void;
 }
@@ -45,6 +46,7 @@ export function ExportModal({
   report,
   stripeCheckoutEnabled,
   agencyUnlocked,
+  supportEmail,
   onLicenseUnlocked,
   onClose,
 }: ExportModalProps) {
@@ -275,6 +277,10 @@ export function ExportModal({
               <p className="upgrade-copy">
                 Includes Executive Summary, Handover Checklist, Prioritized Fix Plan, custom client
                 cover, and unlimited unbranded Print-to-PDF reports.
+              </p>
+              <p className="upgrade-hint">
+                Instant <code>BSPRO</code> key shown after checkout and emailed automatically.
+                14-day no-questions refund guarantee{supportEmail ? ` · Support: ${supportEmail}` : ''}.
               </p>
               <div className="upgrade-actions">
                 {stripeCheckoutEnabled ? (

@@ -4,9 +4,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type Stripe from 'stripe';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApiHandlers } from './bloodPlugin';
-import { signAgencyLicense } from './stripeLicense';
+import { AGENCY_PRODUCT_TAG, signAgencyLicense } from './stripeLicense';
 
 function makeMockReq(opts: {
   method: string;
@@ -279,5 +280,67 @@ describe('bloodPlugin API handlers', () => {
       badRes,
     );
     expect(badRes.statusCode).toBe(401);
+  });
+
+  it('emails the signed BSPRO license key automatically on paid Stripe webhook', async () => {
+    const sent: Array<{ to: string; subject: string; text: string }> = [];
+    const fakeStripe = {
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          type: 'checkout.session.completed',
+          data: {
+            object: {
+              id: 'cs_live_webhook_123456',
+              mode: 'payment',
+              payment_status: 'paid',
+              metadata: { product: AGENCY_PRODUCT_TAG },
+            },
+          },
+        }),
+      },
+      checkout: {
+        sessions: {
+          retrieve: vi.fn().mockResolvedValue({
+            id: 'cs_live_webhook_123456',
+            mode: 'payment',
+            payment_status: 'paid',
+            metadata: { product: AGENCY_PRODUCT_TAG },
+            customer_details: { email: 'buyer@agency.example' },
+            line_items: { data: [{ price: { id: 'price_agency_49' }, quantity: 1 }] },
+          }),
+        },
+      },
+    } as unknown as Stripe;
+
+    const { handleStripeWebhook } = createApiHandlers({
+      repoRoot: repoDir,
+      allowRoot: tmpRoot,
+      bloodBin: fakeBin,
+      stripeClient: fakeStripe,
+      stripePriceId: 'price_agency_49',
+      stripeWebhookSecret: 'whsec_test',
+      licenseSecret: 'test_license_secret_123',
+      supportEmail: 'support@bloodscan.example',
+      sendEmail: async (msg) => {
+        sent.push(msg);
+      },
+    });
+
+    const res = makeMockRes();
+    await handleStripeWebhook(
+      makeMockReq({
+        method: 'POST',
+        headers: { 'stripe-signature': 't=1,v1=sig' },
+        body: '{}',
+      }),
+      res,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ received: true, action: 'fulfilled' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.to).toBe('buyer@agency.example');
+    expect(sent[0]?.text).toContain('BSPRO.');
+    expect(sent[0]?.text).toContain('support@bloodscan.example');
   });
 });
