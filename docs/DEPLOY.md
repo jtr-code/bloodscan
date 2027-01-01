@@ -9,7 +9,7 @@ Follow least-privilege key management — use a restricted key (`rk_`) scoped to
    stripe sandbox create --from-git
    ```
 2. Create a **$49 one-time** Product + Price in Stripe Workbench/Dashboard and copy its `price_...` ID (`STRIPE_PRICE_ID`).
-3. Create a restricted secret key (`rk_test_...` for staging, `rk_live_...` for production) with Checkout Sessions read/write access (`STRIPE_SECRET_KEY`).
+3. Create a restricted secret key (`rk_test_...` for staging, `rk_live_...` for production) with **Checkout Sessions: Write**, **Prices: Read**, and **Products: Read** permissions (`STRIPE_SECRET_KEY`).
 4. Configure a Stripe Webhook pointing to `https://<your-domain>/api/stripe/webhook` subscribed to:
    - `checkout.session.completed`
    - `checkout.session.async_payment_succeeded`

@@ -535,8 +535,15 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       });
       logEvent('info', 'checkout_session_created', { requestId, sessionId: session.id });
       sendJson(res, 200, { url: session.url, sessionId: session.id }, requestId);
-    } catch {
-      logEvent('error', 'checkout_session_failed', { requestId });
+    } catch (err) {
+      const e = err as { type?: string; code?: string; param?: string; message?: string };
+      logEvent('error', 'checkout_session_failed', {
+        requestId,
+        stripeType: e?.type,
+        stripeCode: e?.code,
+        stripeParam: e?.param,
+        stripeMessage: e?.message,
+      });
       sendJson(res, 502, { error: 'Unable to initialize Stripe Checkout.' }, requestId);
     }
   }
@@ -582,7 +589,15 @@ export function createApiHandlers(opts: ApiHandlerOptions) {
       }
       const license = signAgencyLicense(sessionId, opts.licenseSecret);
       sendJson(res, 200, { unlocked: true, license }, requestId);
-    } catch {
+    } catch (err) {
+      const e = err as { type?: string; code?: string; param?: string; message?: string };
+      logEvent('error', 'checkout_session_verify_failed', {
+        requestId,
+        stripeType: e?.type,
+        stripeCode: e?.code,
+        stripeParam: e?.param,
+        stripeMessage: e?.message,
+      });
       sendJson(res, 502, { error: 'Unable to verify Stripe Checkout session.' }, requestId);
     }
   }
