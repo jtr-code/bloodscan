@@ -450,8 +450,20 @@ input {
 
 .alert-left {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.alert-left > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.alert-left > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .telemetry-strip {
