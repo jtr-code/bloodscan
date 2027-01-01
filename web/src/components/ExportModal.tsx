@@ -311,7 +311,7 @@ export function ExportModal({
                     className="modal-input license-input"
                     value={licenseInput}
                     onChange={(e) => setLicenseInput(e.target.value)}
-                    placeholder="Have a BSPRO license key? Paste to unlock"
+                    placeholder="Paste BSPRO license key"
                     aria-label="Agency Pass license key"
                   />
                 </label>

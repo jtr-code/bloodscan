@@ -366,6 +366,7 @@ input {
 
 .license-label {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -376,9 +377,15 @@ input {
   color: var(--ink-secondary);
 }
 
-.license-input {
+.license-label:focus-within {
+  border-color: var(--blood);
+}
+
+.license-label .license-input {
   flex: 1;
+  min-width: 0;
   border: none;
+  border-radius: 0;
   background: transparent;
   padding: 7px 0;
   font-family: var(--font-mono);
